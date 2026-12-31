@@ -8,10 +8,11 @@
   --line-strong: var(--ha-line-strong, rgb(0 0 0 / 16%));
   --text: var(--ha-text, #1d1d1f);
   --muted: var(--ha-text-muted, #6e6e73);
-  --faint: #8e8e93;
+  --faint: #636366;
   --accent: var(--ha-accent-fill, #d42d24);
   --accent-hover: #c42a21;
   --accent-soft: rgb(229 53 43 / 10%);
+  --accent-text: #a81e17;
   --on-accent: var(--ha-on-accent, #ffffff);
   --good: #1a6e2e;
   --good-soft: rgb(36 138 61 / 12%);
@@ -37,10 +38,11 @@
   --line-strong: var(--ha-line-strong, rgb(255 255 255 / 18%));
   --text: var(--ha-text, #f5f5f7);
   --muted: var(--ha-text-muted, #a1a1a6);
-  --faint: #7c7c80;
+  --faint: #98989d;
   --accent: var(--ha-accent-fill, #d42d24);
   --accent-hover: #e5352b;
   --accent-soft: rgb(255 69 58 / 16%);
+  --accent-text: #ff8a80;
   --on-accent: #ffffff;
   --good: #55b074;
   --good-soft: rgb(45 132 73 / 18%);
@@ -187,7 +189,7 @@ h2 {
   padding: 0 5px;
   border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
   font-weight: 600;
   line-height: 1;
@@ -214,7 +216,7 @@ h2 {
   caret-color: var(--accent);
 }
 
-.search-bar input::placeholder { color: var(--faint); }
+.search-bar input::placeholder { color: var(--muted); }
 
 .opp-summary {
   display: flex;
