@@ -33,11 +33,11 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
 
 ## Installation & Setup
 
-> **Note:** Until this plugin is added to the signed `HolyArrs-Plugins` catalog, install it using HolyArrs **Developer mode**. It still runs inside HolyArrs' full sandbox (approved permissions, folders, and allowed hosts).
+> **Note:** Once accepted into the signed `HolyArrs-Plugins` catalog, install directly from **Add-ons → Plugins**. In the meantime, install it using HolyArrs **Developer mode** — it still runs inside HolyArrs' full sandbox (approved permissions, folders, and allowed hosts).
 
 ### Prerequisites
 
-- **HolyArrs `1.4.25` or newer** running on Linux (Docker/Podman or native Linux on `amd64`, `arm64`, or `armv7`). Windows and macOS installs cannot run HolyArrs plugins.
+- **HolyArrs `1.4.26` or newer** running on Linux (Docker/Podman or native Linux on `amd64`, `arm64`, or `armv7`). Windows and macOS installs cannot run HolyArrs plugins.
 - **Owner access** in HolyArrs (only the server owner can manage plugins).
 - **A Channels DVR server** reachable over HTTP(S) by **hostname** (for example `channels-dvr:8089` or `channels.home.arpa:8089`). HolyArrs' network sandbox blocks raw IP addresses and `localhost`.
 
@@ -45,12 +45,12 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
 
 #### Option A (Recommended): Download a prebuilt release
 
-Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.0) and verify its checksum:
+Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.1) and verify its checksum:
 
 ```bash
 # Pick your platform: linux-amd64, linux-arm64, or linux-arm-v7
 PLATFORM="linux-amd64"
-VERSION="1.0.0"
+VERSION="1.0.1"
 CONFIG_DIR="/path/to/holyarrs/config"   # inside Docker this is /config
 
 curl -fsSLO "https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/download/${VERSION}/channels-dvr-${VERSION}-${PLATFORM}.tar.gz"
@@ -136,7 +136,7 @@ Imports always use HolyArrs' non-destructive copy/hardlink flow (`mode: "copy"`)
 - Runs inside HolyArrs' locked-down sandbox with zero external runtime dependencies.
 - All mutating DVR and import actions require `viewer.owner == true` plus a per-page random CSRF nonce.
 - **Approve & Record** executes through HolyArrs' signed-in iframe bridge so approvals preserve the acting user's real identity and permissions.
-- **Requested scopes:** `library.read`, `pages.add`, `pages.title-section`, `pages.home-widget`, `requests.read`, `requests.users.read`, `requests.approve.change`, `files.import.change`, `sources.releases`, `sources.downloader`.
+- **Requested scopes:** `library.read`, `pages.add`, `pages.title-section`, `pages.home-widget`, `requests.read`, `requests.approve.change`, `files.import.change`, `sources.releases`, `sources.downloader`.
 - **Subscribed events:** `request.made`, `request.approved`, `request.declined`, `request.available`.
 
 ## Settings Reference

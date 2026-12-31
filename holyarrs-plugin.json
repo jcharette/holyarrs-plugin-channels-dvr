@@ -1,7 +1,7 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "jcharette",
   "developers": [
     "jcharette"
@@ -21,8 +21,8 @@
     "Optionally grant the read-only dvr folder and enable auto-import to copy finished recordings after Comskip.",
     "Optionally add a channels-dvr Indexer and Downloader to expose upcoming airings to Quality Rules."
   ],
-  "whats_new": "First public 1.0.0 release with Live TV dashboard, whole-library scanner, request fulfillment, post-Comskip auto-import, Comskip EDL/FFMeta export, watch-status sync, guarded cleanup, optional Display timezone setting, and native Quality Rules support.",
-  "min_app_version": "1.4.25",
+  "whats_new": "Release 1.0.1: require HolyArrs 1.4.26 for page viewer authorization, drop redundant requests.users.read scope (already covered by requests.read), and normalize number/toggle setting defaults to native JSON values.",
+  "min_app_version": "1.4.26",
   "download_types": [
     "channels-dvr"
   ],
@@ -42,7 +42,6 @@
       "pages.title-section",
       "pages.home-widget",
       "requests.read",
-      "requests.users.read",
       "requests.approve.change",
       "files.import.change",
       "sources.releases",
@@ -74,49 +73,49 @@
       "key": "padding_start_sec",
       "label": "Start padding (seconds)",
       "type": "number",
-      "default": "60",
+      "default": 60,
       "help": "Extra seconds recorded before a scheduled airing starts."
     },
     {
       "key": "padding_end_sec",
       "label": "End padding (seconds)",
       "type": "number",
-      "default": "180",
+      "default": 180,
       "help": "Extra seconds recorded after a scheduled airing ends."
     },
     {
       "key": "auto_import_enabled",
       "label": "Auto-import finished recordings",
       "type": "toggle",
-      "default": "false",
+      "default": false,
       "help": "Automatically hardlink or copy finished Movie and TV recordings into matching missing Library slots after Comskip."
     },
     {
       "key": "wait_for_comskip",
       "label": "Wait for Comskip before importing",
       "type": "toggle",
-      "default": "true",
+      "default": true,
       "help": "Wait until Channels DVR finishes commercial detection before importing."
     },
     {
       "key": "comskip_timeout_min",
       "label": "Comskip fallback timeout (minutes)",
       "type": "number",
-      "default": "30",
+      "default": 30,
       "help": "Import anyway after this many minutes if Comskip has not run."
     },
     {
       "key": "dvr_window_hours",
       "label": "Indexer lookahead window (hours)",
       "type": "number",
-      "default": "168",
+      "default": 168,
       "help": "How far ahead upcoming airings are offered to HolyArrs Quality Rules."
     },
     {
       "key": "scan_window_hours",
       "label": "Library scan lookahead window (hours)",
       "type": "number",
-      "default": "48",
+      "default": 48,
       "help": "How far ahead the whole-library scanner checks Channels DVR guide data."
     },
     {
@@ -135,14 +134,14 @@
       "key": "auto_record_max_per_scan",
       "label": "Max auto-scheduled jobs per scan",
       "type": "number",
-      "default": "5",
+      "default": 5,
       "help": "Upper limit on new recordings automatically scheduled during a single scan."
     },
     {
       "key": "auto_record_max_pending",
       "label": "Max active auto-scheduled jobs",
       "type": "number",
-      "default": "10",
+      "default": 10,
       "help": "Upper limit on active auto-scheduled recordings waiting in Channels DVR."
     },
     {
@@ -161,14 +160,14 @@
       "key": "request_fallback_delay_min",
       "label": "Request fallback delay (minutes)",
       "type": "number",
-      "default": "30",
+      "default": 30,
       "help": "Minutes to wait after approval before fallback_after_delay auto-schedules a Channels DVR recording."
     },
     {
       "key": "sync_watched_to_dvr",
       "label": "Sync Library watched status to Channels DVR",
       "type": "toggle",
-      "default": "false",
+      "default": false,
       "help": "Mark imported movie recordings as watched in Channels DVR when HolyArrs watch history shows they were watched."
     },
     {
@@ -187,7 +186,7 @@
       "key": "auto_cleanup_after_days",
       "label": "Auto-cleanup retention (days)",
       "type": "number",
-      "default": "7",
+      "default": 7,
       "help": "Days to keep an imported recording in Channels DVR before automatic cleanup moves it to trash."
     },
     {
