@@ -33,16 +33,103 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
 
 ## Installation & Setup
 
-1. Download the prebuilt `1.0.0` archive for your platform (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases), or build from source:
-   ```bash
-   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o plugin .
-   ```
-2. Copy `holyarrs-plugin.json`, `icon.svg`, and `plugin` (real files, not symlinks) into `<holyarrs-config>/plugins/_dev/channels-dvr/`.
-3. In HolyArrs, enable **Developer mode** under **Add-ons → Add → Build with code**, then install and approve **Channels DVR**.
-4. Add your Channels DVR `host:port` (hostname, not IP) under **Also allow your own server** and set **Channels DVR URL** in plugin settings.
-5. *(Optional — Auto-Import)* Grant the read-only `dvr` folder (your Channels DVR recordings mount inside the container), add that same path under HolyArrs **Settings → Import Folders** (`extra_folders`), and enable **Auto-import finished recordings**.
-6. *(Optional — Quality Rules)* Add an Indexer (`plugin://channels-dvr`, protocol `channels-dvr`) and a Downloader (kind `plugin`, address `plugin://channels-dvr`, type `channels-dvr`; leave **Remove after import** off).
-7. *(Optional — Post-Import Webhook)* Set **Post-import commercial webhook URL** and add its `host:port` under **Also allow your own server**.
+> **Note:** Until this plugin is added to the signed `HolyArrs-Plugins` catalog, install it using HolyArrs **Developer mode**. It still runs inside HolyArrs' full sandbox (approved permissions, folders, and allowed hosts).
+
+### Prerequisites
+
+- **HolyArrs `1.4.25` or newer** running on Linux (Docker/Podman or native Linux on `amd64`, `arm64`, or `armv7`). Windows and macOS installs cannot run HolyArrs plugins.
+- **Owner access** in HolyArrs (only the server owner can manage plugins).
+- **A Channels DVR server** reachable over HTTP(S) by **hostname** (for example `channels-dvr:8089` or `channels.home.arpa:8089`). HolyArrs' network sandbox blocks raw IP addresses and `localhost`.
+
+### Step 1: Get the plugin files
+
+#### Option A (Recommended): Download a prebuilt release
+
+Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.0) and verify its checksum:
+
+```bash
+# Pick your platform: linux-amd64, linux-arm64, or linux-arm-v7
+PLATFORM="linux-amd64"
+VERSION="1.0.0"
+CONFIG_DIR="/path/to/holyarrs/config"   # inside Docker this is /config
+
+curl -fsSLO "https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/download/${VERSION}/channels-dvr-${VERSION}-${PLATFORM}.tar.gz"
+curl -fsSLO "https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/download/${VERSION}/SHA256SUMS.txt"
+sha256sum --ignore-missing -c SHA256SUMS.txt
+
+mkdir -p "${CONFIG_DIR}/plugins/_dev/channels-dvr"
+tar -xzf "channels-dvr-${VERSION}-${PLATFORM}.tar.gz" -C "${CONFIG_DIR}/plugins/_dev/channels-dvr"
+chmod +x "${CONFIG_DIR}/plugins/_dev/channels-dvr/plugin"
+```
+
+> Copy real files (not symlinks). If HolyArrs runs with a specific `PUID`/`PGID`, make sure that user can read and execute the files in `plugins/_dev/channels-dvr/`.
+
+#### Option B: Build from source
+
+Requires Go `1.27+` (zero external dependencies, pure Go):
+
+```bash
+git clone https://github.com/jcharette/holyarrs-plugin-channels-dvr.git
+cd holyarrs-plugin-channels-dvr
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o plugin .
+
+CONFIG_DIR="/path/to/holyarrs/config"
+mkdir -p "${CONFIG_DIR}/plugins/_dev/channels-dvr"
+cp plugin holyarrs-plugin.json icon.svg "${CONFIG_DIR}/plugins/_dev/channels-dvr/"
+chmod +x "${CONFIG_DIR}/plugins/_dev/channels-dvr/plugin"
+```
+
+*(For ARM servers, use `GOARCH=arm64` or `GOARCH=arm GOARM=7`.)*
+
+### Step 2: Enable Developer Mode and install in HolyArrs
+
+1. Open **Add-ons → Plugins** in HolyArrs (owner account).
+2. Click **Add (`+`) → Build with code → Turn on developer mode**.
+3. Find the **Channels DVR** (`Unsigned`) card and click **Install from folder**.
+4. Review the requested permissions and events under **Can access**, then approve.
+
+### Step 3: Connect to Channels DVR and start
+
+1. Open the **Channels DVR** plugin page under **Add-ons → Plugins**.
+2. Under **Also allow your own server**, add `<your-channels-host>:8089` (hostname only, e.g. `channels-dvr:8089` or `channels.home.arpa:8089` — not an IP address or `localhost`).
+3. Under **Settings**:
+   - Set **Channels DVR URL** (e.g. `http://channels-dvr:8089`).
+   - *(Optional, recommended if running HolyArrs in a UTC container)* Set **Display timezone** (e.g. `America/New_York`) so Home and Title card times match your local time.
+4. Click **Save**, then **Start**.
+5. Open **Live TV → Channels DVR** in the sidebar and confirm your Channels DVR version and upcoming schedule load.
+
+### Optional Setup
+
+#### Auto-import finished recordings (post-Comskip)
+
+1. Mount your Channels DVR recordings folder read-only into HolyArrs (e.g. `/data/dvr`).
+2. Add that same path under HolyArrs **Settings → Folders** (Import Folders).
+3. On the **Channels DVR** plugin page, assign the optional read-only **`dvr`** folder to `/data/dvr`.
+4. Enable **Auto-import finished recordings** in plugin settings and click **Save**.
+
+Imports always use HolyArrs' non-destructive copy/hardlink flow (`mode: "copy"`), so your original DVR recordings are never moved or modified.
+
+#### Use Channels DVR with HolyArrs Quality Rules (Indexer & Downloader)
+
+1. Add an Indexer of kind **Plugin** with address `plugin://channels-dvr` and protocol `channels-dvr`. Start with **Manual search** enabled (or enable **Auto search** together with **Only if empty** to avoid competing with torrent/usenet grabs).
+2. Add a Downloader of kind **Plugin** with address `plugin://channels-dvr` and type `channels-dvr`. Leave **Remove after import** turned off.
+
+#### Post-import commercial webhook
+
+1. Under **Also allow your own server**, add the webhook target's `host:port`.
+2. Set **Post-import commercial webhook URL** in plugin settings.
+3. Click **Save**. The webhook receives a best-effort JSON payload with paths, commercial timestamps, `.edl`, and `;FFMETADATA1` chapters after each import (webhook errors never fail an import).
+
+### Upgrading
+
+1. Download or build the new version and replace `plugin`, `holyarrs-plugin.json`, and `icon.svg` inside `<holyarrs-config>/plugins/_dev/channels-dvr/`.
+2. On **Add-ons → Plugins**, click **Reload** on the **Channels DVR** card. No HolyArrs restart is needed.
+
+### Troubleshooting
+
+- **`403` / `Cannot reach Channels DVR`:** Verify you added the exact `<hostname>:<port>` under **Also allow your own server** and used a resolvable hostname (not an IP address or `localhost`).
+- **Plugin won't start or doesn't appear:** Confirm the files sit directly in `<holyarrs-config>/plugins/_dev/channels-dvr/`, are real files (not symlinks), match your CPU architecture (`uname -m`), have `chmod +x plugin`, and are readable by HolyArrs' `PUID`/`PGID`.
+- **Home or Title card times look shifted (e.g. 5 hours off):** Set **Display timezone** in plugin settings to your IANA timezone (e.g. `America/New_York`) when the container runs in `TZ=Etc/UTC`.
 
 ## Permissions & Security
 
