@@ -15,7 +15,7 @@ import (
 const dvrPageLink = "/add-ons/channels-dvr/dvr"
 
 // BuildHomeWidget formats the current Channels DVR snapshot as a valid HolyArrs Card.
-func BuildHomeWidget(now time.Time, snap channels.Snapshot) holyarrs.Card {
+func BuildHomeWidget(now time.Time, snap channels.Snapshot, reqAiringCount int) holyarrs.Card {
 	card := holyarrs.Card{
 		Title: "Channels DVR",
 		Rows:  []holyarrs.CardRow{},
@@ -61,6 +61,18 @@ func BuildHomeWidget(now time.Time, snap channels.Snapshot) holyarrs.Card {
 		Sub:   cleanCardText(fmt.Sprintf("%d active passes", len(snap.Rules)), 200),
 		Link:  dvrPageLink,
 	})
+	if reqAiringCount > 0 {
+		label := "Requests airing soon"
+		if reqAiringCount == 1 {
+			label = "Request airing soon"
+		}
+		card.Rows = append(card.Rows, holyarrs.CardRow{
+			Value: clipRunes(fmt.Sprintf("%d", reqAiringCount), 12),
+			Text:  label,
+			Sub:   "Open Channels DVR Requests tab",
+			Link:  dvrPageLink,
+		})
+	}
 
 	limit := min(3, len(upcoming))
 	for _, j := range upcoming[:limit] {

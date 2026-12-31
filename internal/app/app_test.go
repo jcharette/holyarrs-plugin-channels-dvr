@@ -340,3 +340,50 @@ func TestRPCOpportunitiesPermissionsAndDismiss(t *testing.T) {
 		t.Fatalf("expected ok for dismiss_group, got %s", string(ans.Body))
 	}
 }
+
+func TestRPCRequestsAndHomeWidget(t *testing.T) {
+	now := time.Now()
+	a := New(config.Config{
+		ChannelsURL:             "http://127.0.0.1:8089",
+		ExcludeSources:          []string{"M3U-Tunarr"},
+		AutoRecordRequests:      config.AutoRecordReqOff,
+		RequestFallbackDelayMin: 30,
+	}, nil)
+	ctx := context.Background()
+	owner := &holyarrs.Viewer{ID: 1, Owner: true}
+	member := &holyarrs.Viewer{ID: 2, Owner: false}
+	ownerNonce := a.nonces.issue(owner.ID)
+	memberNonce := a.nonces.issue(member.ID)
+
+	ans, ok := a.handleRPC(ctx, "rpc/requests/cb1.js", member)
+	if !ok || ans.Status != 200 || !strings.Contains(string(ans.Body), `"auto_mode":"off"`) {
+		t.Fatalf("unexpected requests response: ok=%v status=%d body=%s", ok, ans.Status, string(ans.Body))
+	}
+
+	p := base64.RawURLEncoding.EncodeToString([]byte(`{"ask_id":99}`))
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+memberNonce+"/dismiss_request/"+p+"/cb2.js", member)
+	if !strings.Contains(string(ans.Body), "owner permission required") {
+		t.Fatalf("expected owner rejection for dismiss_request, got %s", string(ans.Body))
+	}
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+ownerNonce+"/dismiss_request/"+p+"/cb3.js", owner)
+	if !strings.Contains(string(ans.Body), `"ok":true`) {
+		t.Fatalf("expected ok for dismiss_request, got %s", string(ans.Body))
+	}
+
+	// Event triggers debounced sync channel without blocking.
+	a.handleHolyArrsEvent(holyarrs.EventLine{Event: "request.approved", ID: 1})
+	select {
+	case <-a.reqCh:
+	default:
+		t.Fatal("expected request.approved event to enqueue reqCh")
+	}
+
+	card := BuildHomeWidget(now, channels.Snapshot{Connected: true}, 2)
+	assertValidCard(t, card)
+	if len(card.Rows) < 2 || card.Rows[1].Value != "2" || card.Rows[1].Text != "Requests airing soon" {
+		t.Fatalf("expected Requests airing soon widget row, got %+v", card.Rows)
+	}
+	if strings.ContainsAny(card.Rows[1].Link, "?#") {
+		t.Fatalf("widget link must not contain query or hash: %q", card.Rows[1].Link)
+	}
+}

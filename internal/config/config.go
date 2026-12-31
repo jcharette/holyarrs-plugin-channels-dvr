@@ -10,40 +10,47 @@ import (
 )
 
 const (
-	DefaultChannelsURL           = "http://channels-dvr:8089"
-	DefaultExcludeSources        = "M3U-Tunarr,VIRTUAL,tunarr,virtual"
-	DefaultPaddingStartSec       = 60
-	DefaultPaddingEndSec         = 180
-	MaxPaddingSec                = 3600
-	DefaultComskipTimeoutMin     = 30
-	DefaultDVRWindowHours        = 168
-	DefaultScanWindowHours       = 48
-	DefaultAutoRecordMode        = AutoRecordOff
-	DefaultAutoRecordMaxPerScan  = 5
-	DefaultAutoRecordMaxPending  = 10
-	AutoRecordOff                = "off"
-	AutoRecordMissing            = "missing"
-	AutoRecordMissingAndUpgrades = "missing_and_upgrades"
+	DefaultChannelsURL             = "http://channels-dvr:8089"
+	DefaultExcludeSources          = "M3U-Tunarr,VIRTUAL,tunarr,virtual"
+	DefaultPaddingStartSec         = 60
+	DefaultPaddingEndSec           = 180
+	MaxPaddingSec                  = 3600
+	DefaultComskipTimeoutMin       = 30
+	DefaultDVRWindowHours          = 168
+	DefaultScanWindowHours         = 48
+	DefaultAutoRecordMode          = AutoRecordOff
+	DefaultAutoRecordMaxPerScan    = 5
+	DefaultAutoRecordMaxPending    = 10
+	AutoRecordOff                  = "off"
+	AutoRecordMissing              = "missing"
+	AutoRecordMissingAndUpgrades   = "missing_and_upgrades"
+	AutoRecordReqOff               = "off"
+	AutoRecordReqOnApprove         = "on_approve"
+	AutoRecordReqFallback          = "fallback_after_delay"
+	DefaultAutoRecordRequests      = AutoRecordReqOff
+	DefaultRequestFallbackDelayMin = 30
 )
 
 // Config holds runtime configuration parsed from HolyArrs plugin env vars.
 type Config struct {
-	HolyArrsTarget       string
-	HolyArrsToken        string
-	DataDir              string
-	DVRFolder            string
-	ChannelsURL          string
-	ExcludeSources       []string
-	PaddingStartSec      int
-	PaddingEndSec        int
-	AutoImportEnabled    bool
-	WaitForComskip       bool
-	ComskipTimeoutMin    int
-	DVRWindowHours       int
-	ScanWindowHours      int
-	AutoRecordMode       string
-	AutoRecordMaxPerScan int
-	AutoRecordMaxPending int
+	HolyArrsTarget          string
+	HolyArrsToken           string
+	DataDir                 string
+	DVRFolder               string
+	ChannelsURL             string
+	ExcludeSources          []string
+	PaddingStartSec         int
+	PaddingEndSec           int
+	AutoImportEnabled       bool
+	WaitForComskip          bool
+	ComskipTimeoutMin       int
+	DVRWindowHours          int
+	ScanWindowHours         int
+	AutoRecordMode          string
+	AutoRecordMaxPerScan    int
+	AutoRecordMaxPending    int
+	AutoRecordRequests      string
+	RequestFallbackDelayMin int
 }
 
 // Load reads environment variables provided by the HolyArrs Plugin Engine.
@@ -53,20 +60,22 @@ func Load(getenv func(string) string, requireHolyArrs bool) (Config, error) {
 		getenv = os.Getenv
 	}
 	cfg := Config{
-		HolyArrsTarget:       strings.TrimRight(strings.TrimSpace(getenv("HOLYARRS_PLUGIN_TARGET")), "/"),
-		HolyArrsToken:        strings.TrimSpace(getenv("HOLYARRS_PLUGIN_TOKEN")),
-		DataDir:              strings.TrimSpace(getenv("HOLYARRS_PLUGIN_DATA")),
-		DVRFolder:            strings.TrimSpace(getenv("HOLYARRS_PLUGIN_FOLDER_DVR")),
-		ChannelsURL:          strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_CHANNELS_URL")),
-		PaddingStartSec:      DefaultPaddingStartSec,
-		PaddingEndSec:        DefaultPaddingEndSec,
-		WaitForComskip:       true,
-		ComskipTimeoutMin:    DefaultComskipTimeoutMin,
-		DVRWindowHours:       DefaultDVRWindowHours,
-		ScanWindowHours:      DefaultScanWindowHours,
-		AutoRecordMode:       DefaultAutoRecordMode,
-		AutoRecordMaxPerScan: DefaultAutoRecordMaxPerScan,
-		AutoRecordMaxPending: DefaultAutoRecordMaxPending,
+		HolyArrsTarget:          strings.TrimRight(strings.TrimSpace(getenv("HOLYARRS_PLUGIN_TARGET")), "/"),
+		HolyArrsToken:           strings.TrimSpace(getenv("HOLYARRS_PLUGIN_TOKEN")),
+		DataDir:                 strings.TrimSpace(getenv("HOLYARRS_PLUGIN_DATA")),
+		DVRFolder:               strings.TrimSpace(getenv("HOLYARRS_PLUGIN_FOLDER_DVR")),
+		ChannelsURL:             strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_CHANNELS_URL")),
+		PaddingStartSec:         DefaultPaddingStartSec,
+		PaddingEndSec:           DefaultPaddingEndSec,
+		WaitForComskip:          true,
+		ComskipTimeoutMin:       DefaultComskipTimeoutMin,
+		DVRWindowHours:          DefaultDVRWindowHours,
+		ScanWindowHours:         DefaultScanWindowHours,
+		AutoRecordMode:          DefaultAutoRecordMode,
+		AutoRecordMaxPerScan:    DefaultAutoRecordMaxPerScan,
+		AutoRecordMaxPending:    DefaultAutoRecordMaxPending,
+		AutoRecordRequests:      DefaultAutoRecordRequests,
+		RequestFallbackDelayMin: DefaultRequestFallbackDelayMin,
 	}
 	if cfg.ChannelsURL == "" {
 		cfg.ChannelsURL = DefaultChannelsURL
@@ -145,6 +154,21 @@ func Load(getenv func(string) string, requireHolyArrs bool) (Config, error) {
 			return Config{}, fmt.Errorf("auto_record_max_pending: %w", err)
 		}
 		cfg.AutoRecordMaxPending = n
+	}
+	if v := strings.ToLower(strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_AUTO_RECORD_REQUESTS"))); v != "" {
+		switch v {
+		case AutoRecordReqOff, AutoRecordReqOnApprove, AutoRecordReqFallback:
+			cfg.AutoRecordRequests = v
+		default:
+			return Config{}, fmt.Errorf("auto_record_requests: invalid mode %q", v)
+		}
+	}
+	if v := strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_REQUEST_FALLBACK_DELAY_MIN")); v != "" {
+		n, err := parseClampedInt(v, 5, 1440)
+		if err != nil {
+			return Config{}, fmt.Errorf("request_fallback_delay_min: %w", err)
+		}
+		cfg.RequestFallbackDelayMin = n
 	}
 
 	if requireHolyArrs {

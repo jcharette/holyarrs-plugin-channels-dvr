@@ -32,6 +32,41 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ScanWindowHours != DefaultScanWindowHours || cfg.AutoRecordMode != AutoRecordOff || cfg.AutoRecordMaxPerScan != DefaultAutoRecordMaxPerScan || cfg.AutoRecordMaxPending != DefaultAutoRecordMaxPending {
 		t.Fatalf("unexpected scanner defaults: %+v", cfg)
 	}
+	if cfg.AutoRecordRequests != AutoRecordReqOff || cfg.RequestFallbackDelayMin != DefaultRequestFallbackDelayMin {
+		t.Fatalf("unexpected request defaults: mode=%q delay=%d", cfg.AutoRecordRequests, cfg.RequestFallbackDelayMin)
+	}
+}
+
+func TestLoadRequestSettings(t *testing.T) {
+	for _, mode := range []string{AutoRecordReqOff, AutoRecordReqOnApprove, AutoRecordReqFallback} {
+		env := map[string]string{
+			"HOLYARRS_PLUGIN_SETTING_AUTO_RECORD_REQUESTS":       mode,
+			"HOLYARRS_PLUGIN_SETTING_REQUEST_FALLBACK_DELAY_MIN": "1",
+		}
+		cfg, err := Load(func(k string) string { return env[k] }, false)
+		if err != nil {
+			t.Fatalf("Load(mode=%q) error = %v", mode, err)
+		}
+		if cfg.AutoRecordRequests != mode || cfg.RequestFallbackDelayMin != 5 {
+			t.Fatalf("mode=%q got (%q, %d), want (%q, 5)", mode, cfg.AutoRecordRequests, cfg.RequestFallbackDelayMin, mode)
+		}
+	}
+
+	env := map[string]string{
+		"HOLYARRS_PLUGIN_SETTING_REQUEST_FALLBACK_DELAY_MIN": "9999",
+	}
+	cfg, err := Load(func(k string) string { return env[k] }, false)
+	if err != nil {
+		t.Fatalf("Load(high delay) error = %v", err)
+	}
+	if cfg.RequestFallbackDelayMin != 1440 {
+		t.Fatalf("RequestFallbackDelayMin = %d, want 1440", cfg.RequestFallbackDelayMin)
+	}
+
+	env["HOLYARRS_PLUGIN_SETTING_AUTO_RECORD_REQUESTS"] = "invalid"
+	if _, err := Load(func(k string) string { return env[k] }, false); err == nil {
+		t.Fatal("expected error for invalid auto_record_requests")
+	}
 }
 
 func TestLoadScannerSettings(t *testing.T) {

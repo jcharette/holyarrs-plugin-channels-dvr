@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"holyarrs-plugin-channels-dvr/internal/holyarrs"
 	"holyarrs-plugin-channels-dvr/internal/importer"
 	"holyarrs-plugin-channels-dvr/internal/match"
+	"holyarrs-plugin-channels-dvr/internal/reqwatch"
 	"holyarrs-plugin-channels-dvr/internal/scanner"
 )
 
@@ -33,13 +35,21 @@ type App struct {
 	filter   *match.SourceFilter
 	importer *importer.Manager
 	scanner  *scanner.Manager
+	reqwatch *reqwatch.Manager
 	source   *dvrsource.Handler
 	nonces   *nonceStore
 	log      *slog.Logger
 	now      func() time.Time
 
+	stdin     io.Reader
 	runCtx    context.Context
 	refreshCh chan struct{}
+	reqCh     chan struct{}
+}
+
+// SetStdin configures the reader used for HolyArrs plugin event lines.
+func (a *App) SetStdin(r io.Reader) {
+	a.stdin = r
 }
 
 // New constructs an App ready to run against HolyArrs and Channels DVR.
@@ -53,6 +63,7 @@ func New(cfg config.Config, log *slog.Logger) *App {
 	filter := match.NewSourceFilter(cfg.ExcludeSources)
 	imp := importer.NewManager(cfg, cache, ha, log)
 	sc := scanner.NewManager(cfg, dvr, cache, ha, filter, log)
+	rw := reqwatch.NewManager(cfg, dvr, cache, ha, filter, log)
 	imp.SetUpgradeCheck(sc.IsUpgradeJob)
 	return &App{
 		cfg:       cfg,
@@ -62,12 +73,14 @@ func New(cfg config.Config, log *slog.Logger) *App {
 		filter:    filter,
 		importer:  imp,
 		scanner:   sc,
+		reqwatch:  rw,
 		source:    dvrsource.NewHandler(cfg, dvr, cache, filter),
 		nonces:    newNonceStore(),
 		log:       log,
 		now:       time.Now,
 		runCtx:    context.Background(),
 		refreshCh: make(chan struct{}, 1),
+		reqCh:     make(chan struct{}, 1),
 	}
 }
 
@@ -97,14 +110,19 @@ func (a *App) Run(ctx context.Context) error {
 	a.importer.Sync(ctx)
 
 	var wg sync.WaitGroup
-	wg.Add(7)
+	wg.Add(8)
 	go func() { defer wg.Done(); a.refreshLoop(ctx) }()
 	go func() { defer wg.Done(); a.scanLoop(ctx) }()
+	go func() { defer wg.Done(); a.reqLoop(ctx) }()
 	go func() { defer wg.Done(); a.dvr.WatchEvents(ctx, func(string) { a.triggerRefresh() }) }()
 	go func() { defer wg.Done(); a.pollLoop(ctx, "sections", a.handleSectionJob) }()
 	go func() { defer wg.Done(); a.pollLoop(ctx, "pages", a.handlePageJob) }()
 	go func() { defer wg.Done(); a.pollLoop(ctx, "releases", a.handleReleaseJob) }()
 	go func() { defer wg.Done(); a.pollLoop(ctx, "downloader", a.handleDownloaderJob) }()
+	if a.stdin != nil {
+		// Stdin read may block until process exit; run detached from wg.
+		go holyarrs.WatchEvents(ctx, a.stdin, a.handleHolyArrsEvent)
+	}
 
 	<-ctx.Done()
 	wg.Wait()
@@ -198,8 +216,57 @@ func (a *App) refreshLoop(ctx context.Context) {
 	}
 }
 
+func (a *App) triggerReqSync() {
+	select {
+	case a.reqCh <- struct{}{}:
+	default:
+	}
+}
+
+func (a *App) handleHolyArrsEvent(ev holyarrs.EventLine) {
+	switch ev.Event {
+	case "request.made", "request.approved", "request.declined", "request.available", "missed":
+		a.log.Debug("holyarrs event received", "event", strings.NewReplacer("\r", " ", "\n", " ").Replace(ev.Event))
+		a.triggerReqSync()
+	}
+}
+
+func (a *App) reqLoop(ctx context.Context) {
+	delay := time.NewTimer(10 * time.Second)
+	select {
+	case <-ctx.Done():
+		delay.Stop()
+		return
+	case <-delay.C:
+	}
+	a.reqwatch.Sync(ctx)
+	a.updateHomeWidget(ctx, a.cache.Snapshot())
+
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			a.reqwatch.Sync(ctx)
+			a.updateHomeWidget(ctx, a.cache.Snapshot())
+		case <-a.reqCh:
+			timer := time.NewTimer(2 * time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			a.reqwatch.Sync(ctx)
+			a.updateHomeWidget(ctx, a.cache.Snapshot())
+		}
+	}
+}
+
 func (a *App) updateHomeWidget(ctx context.Context, snap channels.Snapshot) {
-	card := BuildHomeWidget(a.now(), snap)
+	card := BuildHomeWidget(a.now(), snap, a.reqwatch.AiringSoonCount())
 	wCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	if err := a.ha.PutHomeWidget(wCtx, card); err != nil && ctx.Err() == nil {

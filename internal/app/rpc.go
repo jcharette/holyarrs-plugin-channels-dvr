@@ -16,6 +16,7 @@ import (
 	"holyarrs-plugin-channels-dvr/internal/holyarrs"
 	"holyarrs-plugin-channels-dvr/internal/importer"
 	"holyarrs-plugin-channels-dvr/internal/match"
+	"holyarrs-plugin-channels-dvr/internal/reqwatch"
 	"holyarrs-plugin-channels-dvr/internal/scanner"
 )
 
@@ -116,6 +117,11 @@ func (a *App) handleRPC(ctx context.Context, path string, viewer *holyarrs.Viewe
 			return holyarrs.FeedAnswer{Status: 400}, true
 		}
 		payload = a.rpcOpportunities(viewer)
+	case "requests":
+		if len(parts) != 2 {
+			return holyarrs.FeedAnswer{Status: 400}, true
+		}
+		payload = a.rpcRequests(viewer)
 	case "libsearch":
 		if len(parts) != 3 {
 			return holyarrs.FeedAnswer{Status: 400}, true
@@ -439,6 +445,7 @@ func (a *App) rpcAction(ctx context.Context, nonce, action, encBody string, view
 			return actionResponse{OK: false, Action: action, Error: err.Error()}
 		}
 		a.scanner.NoteJobCancelled(in.ID)
+		a.reqwatch.NoteJobCancelled(in.ID)
 		snap := a.cache.Refresh(actCtx)
 		a.updateHomeWidget(actCtx, snap)
 		return actionResponse{OK: true, Action: action, ID: in.ID, Message: "Cancelled recording"}
@@ -537,6 +544,43 @@ func (a *App) rpcAction(ctx context.Context, nonce, action, encBody string, view
 		n := a.scanner.DismissGroup(in.TitleID, in.Kind, in.IsFAST)
 		return actionResponse{OK: true, Action: action, Message: fmt.Sprintf("Dismissed %d items", n)}
 
+	case "refresh_requests":
+		scanCtx := a.runCtx
+		if scanCtx == nil {
+			scanCtx = context.Background()
+		}
+		if a.reqwatch.StartAsync(scanCtx) {
+			return actionResponse{OK: true, Action: action, Message: "Refreshing requests"}
+		}
+		return actionResponse{OK: true, Action: action, Message: "Request refresh already running"}
+
+	case "record_request":
+		var in struct {
+			AskID int64  `json:"ask_id"`
+			Ref   string `json:"ref"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.AskID <= 0 || in.Ref == "" {
+			return actionResponse{OK: false, Action: action, Error: "ask_id and ref are required"}
+		}
+		job, err := a.reqwatch.RecordRequestAiring(actCtx, in.AskID, in.Ref)
+		if err != nil {
+			return actionResponse{OK: false, Action: action, Error: err.Error()}
+		}
+		snap := a.cache.Refresh(actCtx)
+		a.updateHomeWidget(actCtx, snap)
+		return actionResponse{OK: true, Action: action, ID: job.ID, Message: "Scheduled recording"}
+
+	case "dismiss_request":
+		var in struct {
+			AskID int64 `json:"ask_id"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.AskID <= 0 {
+			return actionResponse{OK: false, Action: action, Error: "invalid ask_id"}
+		}
+		a.reqwatch.DismissAsk(in.AskID)
+		a.updateHomeWidget(actCtx, a.cache.Snapshot())
+		return actionResponse{OK: true, Action: action, Message: "Dismissed request"}
+
 	default:
 		return actionResponse{OK: false, Action: action, Error: fmt.Sprintf("unknown action %q", action)}
 	}
@@ -571,6 +615,20 @@ func (a *App) rpcOpportunities(viewer *holyarrs.Viewer) opportunitiesResponse {
 		OK:         true,
 		IsOwner:    viewer != nil && viewer.Owner,
 		ScanResult: a.scanner.Snapshot(),
+	}
+}
+
+type requestsResponse struct {
+	OK      bool `json:"ok"`
+	IsOwner bool `json:"is_owner"`
+	reqwatch.Snapshot
+}
+
+func (a *App) rpcRequests(viewer *holyarrs.Viewer) requestsResponse {
+	return requestsResponse{
+		OK:       true,
+		IsOwner:  viewer != nil && viewer.Owner,
+		Snapshot: a.reqwatch.Snapshot(),
 	}
 }
 

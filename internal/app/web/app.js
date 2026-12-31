@@ -70,6 +70,32 @@
     return rpc('act/' + encodeURIComponent(boot.nonce) + '/' + encodeURIComponent(action) + '/' + encodeB64URL(payload));
   }
 
+  let bridgeSeq = 0;
+  const bridgePending = Object.create(null);
+  addEventListener('message', function (e) {
+    if (e.source !== parent || !e.data || typeof e.data.id !== 'string') return;
+    const fn = bridgePending[e.data.id];
+    if (!fn) return;
+    delete bridgePending[e.data.id];
+    fn({ status: e.data.status || 0, body: e.data.body });
+  });
+
+  function bridgeAPI(method, path, body) {
+    return new Promise(function (resolve, reject) {
+      const id = 'br_' + (++bridgeSeq);
+      const timer = setTimeout(function () {
+        if (!bridgePending[id]) return;
+        delete bridgePending[id];
+        reject(new Error('HolyArrs request timed out'));
+      }, 15000);
+      bridgePending[id] = function (res) {
+        clearTimeout(timer);
+        resolve(res);
+      };
+      parent.postMessage({ id: id, method: method, path: path, body: body }, '*');
+    });
+  }
+
   function el(tag, cls, text) {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
@@ -160,21 +186,35 @@
     const passesPanel = document.getElementById('panel-passes');
     const recordingsPanel = document.getElementById('panel-recordings');
     const opportunitiesPanel = document.getElementById('panel-opportunities');
+    const requestsPanel = document.getElementById('panel-requests');
     const searchForm = document.getElementById('search-form');
     const searchInput = document.getElementById('search-input');
     const searchResults = document.getElementById('search-results');
 
     let oppPollTimer = null;
+    let reqPollTimer = null;
     let oppFilter = { kind: 'all', media: 'all', source: 'all' };
+    let reqFilter = { state: 'all', match: 'airing', media: 'all' };
     let lastOppData = null;
+    let lastReqData = null;
     const expandedGroups = new Set();
+    const reqExpanded = new Set();
     let fastTierOpen = false;
+    let reqFastOpen = false;
     const oppTabCount = document.getElementById('opp-tab-count');
+    const reqTabCount = document.getElementById('req-tab-count');
 
     function stopOppPoll() {
       if (oppPollTimer) {
         clearTimeout(oppPollTimer);
         oppPollTimer = null;
+      }
+    }
+
+    function stopReqPoll() {
+      if (reqPollTimer) {
+        clearTimeout(reqPollTimer);
+        reqPollTimer = null;
       }
     }
 
@@ -190,10 +230,13 @@
         passesPanel.classList.toggle('hidden', name !== 'passes');
         recordingsPanel.classList.toggle('hidden', name !== 'recordings');
         opportunitiesPanel.classList.toggle('hidden', name !== 'opportunities');
+        requestsPanel.classList.toggle('hidden', name !== 'requests');
         document.getElementById('panel-search').classList.toggle('hidden', name !== 'search');
         stopOppPoll();
+        stopReqPoll();
         if (name === 'recordings') loadRecordings();
         if (name === 'opportunities') loadOpportunities();
+        if (name === 'requests') loadRequests();
       });
     });
 
@@ -869,6 +912,309 @@
       lastOppData = data;
       updateOppTabCount(data);
     }).catch(function () {});
+    rpc('requests').then(function (data) {
+      lastReqData = data;
+      updateReqTabCount(data);
+    }).catch(function () {});
+
+    function updateReqTabCount(data) {
+      if (!reqTabCount) return;
+      const n = (data && data.airing_soon_count) || 0;
+      if (n > 0) {
+        reqTabCount.textContent = String(n);
+        reqTabCount.classList.remove('hidden');
+      } else {
+        reqTabCount.classList.add('hidden');
+      }
+    }
+
+    function loadRequests() {
+      stopReqPoll();
+      rpc('requests').then(function (data) {
+        lastReqData = data;
+        updateReqTabCount(data);
+        renderRequests(data);
+        if (data.running) {
+          reqPollTimer = setTimeout(loadRequests, 1500);
+        }
+      }).catch(function (err) {
+        requestsPanel.replaceChildren(el('div', 'empty', 'Error loading requests: ' + err.message));
+      });
+    }
+
+    function makeReqFilterPills(group, options) {
+      const wrap = el('div', 'filter-group');
+      options.forEach(function (opt) {
+        const b = el('button', 'pill' + (reqFilter[group] === opt[0] ? ' active' : ''), opt[1]);
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          reqFilter[group] = opt[0];
+          if (lastReqData) renderRequests(lastReqData);
+        });
+        wrap.appendChild(b);
+      });
+      return wrap;
+    }
+
+    function recordReqAction(askId, ref, btn) {
+      btn.disabled = true;
+      return act('record_request', { ask_id: askId, ref: ref }).then(function (r) {
+        if (r.ok) { toast(r.message || 'Scheduled recording', 'ok'); load(); loadRequests(); }
+        else toast(r.error || 'Could not schedule', 'error');
+      }).finally(function () { btn.disabled = false; });
+    }
+
+    function approveAndRecordAction(req, airing, btn) {
+      const askId = Number(req.ask_id);
+      if (!Number.isInteger(askId) || askId <= 0) {
+        toast('Invalid request ID', 'error');
+        return Promise.resolve();
+      }
+      btn.disabled = true;
+      return bridgeAPI('POST', '/api/v1/asks/' + askId + '/approve', {}).then(function (res) {
+        if (res.status < 200 || res.status >= 300) {
+          const msg = (res.body && res.body.error) || ('Approval failed (HTTP ' + res.status + ')');
+          toast(msg, 'error');
+          return null;
+        }
+        return act('record_request', { ask_id: askId, ref: airing.ref }).then(function (r) {
+          if (r.ok) toast('Approved and scheduled recording', 'ok');
+          else toast('Approved, but scheduling failed: ' + (r.error || 'unknown error'), 'error');
+          load();
+          loadRequests();
+        });
+      }).catch(function (err) {
+        toast(err.message || 'Could not approve request', 'error');
+      }).finally(function () { btn.disabled = false; });
+    }
+
+    function renderReqAiringRow(req, a, isOwner) {
+      const row = el('div', 'row child-row');
+      const main = el('div', 'row-main');
+      const label = (a.season_number || a.episode_number)
+        ? fmtEpCode(a.season_number, a.episode_number) + (a.episode_title ? ' · ' + a.episode_title : '')
+        : (a.episode_title || a.title);
+      const tl = el('div', 'row-title', label);
+      const badges = el('span', 'badges');
+      if (a.scheduled) badges.appendChild(makeBadge(a.auto_scheduled ? 'Auto Rec' : 'Rec', 'rec'));
+      if (a.quality_label) badges.appendChild(makeTag(a.quality_label));
+      if (a.source_badge) badges.appendChild(makeTag(a.source_badge));
+      if (a.confidence === 'ambiguous') badges.appendChild(makeBadge('Check match', 'warn'));
+      tl.appendChild(badges);
+      main.appendChild(tl);
+      const sub = [fmtDay(a.time) + ', ' + fmtTime(a.time, a.duration), 'Ch ' + a.channel];
+      if (a.reason) sub.push(a.reason);
+      main.appendChild(el('div', 'row-sub', sub.join(' · ')));
+      row.appendChild(main);
+
+      if (isOwner && !a.scheduled) {
+        const actions = el('div', 'actions');
+        if (req.state === 'asked') {
+          const ab = el('button', 'btn primary', 'Approve & Record');
+          ab.type = 'button';
+          ab.addEventListener('click', function () { approveAndRecordAction(req, a, ab); });
+          actions.appendChild(ab);
+        } else {
+          const rb = el('button', 'btn primary', 'Record');
+          rb.type = 'button';
+          rb.addEventListener('click', function () { recordReqAction(req.ask_id, a.ref, rb); });
+          actions.appendChild(rb);
+        }
+        row.appendChild(actions);
+      }
+      return row;
+    }
+
+    function renderReqCard(req, isOwner) {
+      const card = el('div', 'card');
+      const hasAirings = req.airings && req.airings.length > 0;
+      const canExpand = hasAirings && req.airings.length > 1;
+      const isOpen = canExpand && reqExpanded.has(req.ask_id);
+      const best = hasAirings ? (req.airings.find(function (x) { return !x.scheduled; }) || req.airings[0]) : null;
+
+      const row = el('div', 'row' + (canExpand ? ' group-row' : ''));
+      const main = el('div', 'row-main');
+      let heading = req.name;
+      if (req.kind === 'movie' && req.year) heading += ' (' + req.year + ')';
+      const tl = el('div', 'row-title');
+      if (canExpand) {
+        const toggle = el('button', 'group-toggle');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-expanded', String(isOpen));
+        toggle.appendChild(makeChevron(isOpen));
+        toggle.appendChild(el('span', '', heading));
+        toggle.addEventListener('click', function () {
+          if (reqExpanded.has(req.ask_id)) reqExpanded.delete(req.ask_id);
+          else reqExpanded.add(req.ask_id);
+          if (lastReqData) renderRequests(lastReqData);
+        });
+        tl.appendChild(toggle);
+      } else {
+        tl.appendChild(el('span', '', heading));
+      }
+
+      const badges = el('span', 'badges');
+      badges.appendChild(makeBadge(req.state === 'asked' ? 'Waiting' : 'Approved', req.state === 'asked' ? 'warn' : 'info'));
+      if (req.four_k) badges.appendChild(makeTag('4K ASK'));
+      if (req.season_words) badges.appendChild(makeTag(req.season_words));
+      if (req.auto_status === 'has_download') badges.appendChild(makeBadge('Downloading', 'good'));
+      if (req.auto_status === 'waiting_delay') badges.appendChild(makeBadge('Fallback wait', 'warn'));
+      if (req.direct_count > 0 && best && best.quality_label) badges.appendChild(makeTag(best.quality_label));
+      if (best && best.source_badge) badges.appendChild(makeTag(best.source_badge));
+      if (best && best.scheduled && !canExpand) badges.appendChild(makeBadge(best.auto_scheduled ? 'Auto Rec' : 'Rec', 'rec'));
+      if (hasAirings && req.airings.length > 1) badges.appendChild(makeTag(req.airings.length + ' airings'));
+      tl.appendChild(badges);
+      main.appendChild(tl);
+
+      const subParts = [];
+      if (req.asked_by) subParts.push('Requested by ' + req.asked_by);
+      if (best) {
+        subParts.push('Next: ' + fmtDay(best.time) + ', ' + fmtTime(best.time, best.duration) + ' on Ch ' + best.channel);
+      } else {
+        subParts.push('No upcoming airings in guide');
+      }
+      if (req.scheduled_count > 0) subParts.push(req.scheduled_count + ' scheduled');
+      main.appendChild(el('div', 'row-sub', subParts.join(' · ')));
+      row.appendChild(main);
+
+      if (isOwner) {
+        const actions = el('div', 'actions');
+        if (best && !best.scheduled) {
+          if (req.state === 'asked') {
+            const ab = el('button', 'btn primary', canExpand ? 'Approve & Record Next' : 'Approve & Record');
+            ab.type = 'button';
+            ab.addEventListener('click', function () { approveAndRecordAction(req, best, ab); });
+            actions.appendChild(ab);
+          } else {
+            const rb = el('button', 'btn primary', canExpand ? 'Record Next' : 'Record');
+            rb.type = 'button';
+            rb.addEventListener('click', function () { recordReqAction(req.ask_id, best.ref, rb); });
+            actions.appendChild(rb);
+          }
+        }
+        const db = el('button', 'btn', 'Dismiss');
+        db.type = 'button';
+        db.addEventListener('click', function () {
+          act('dismiss_request', { ask_id: req.ask_id }).then(function () { loadRequests(); });
+        });
+        actions.appendChild(db);
+        row.appendChild(actions);
+      }
+      card.appendChild(row);
+
+      if (isOpen) {
+        req.airings.forEach(function (a) {
+          card.appendChild(renderReqAiringRow(req, a, isOwner));
+        });
+      }
+      return card;
+    }
+
+    function renderReqTier(title, list, isOwner, collapsible, isOpen, onToggle) {
+      if (!list || list.length === 0) return null;
+      const section = el('div', 'tier');
+      const head = el('div', 'tier-head');
+      if (collapsible) {
+        const btn = el('button', 'group-toggle', '');
+        btn.type = 'button';
+        btn.setAttribute('aria-expanded', String(isOpen));
+        btn.appendChild(makeChevron(isOpen));
+        btn.appendChild(el('span', 'tier-title', title));
+        btn.appendChild(makeTag(String(list.length)));
+        btn.addEventListener('click', onToggle);
+        head.appendChild(btn);
+      } else {
+        head.appendChild(el('span', 'tier-title', title));
+        head.appendChild(makeTag(String(list.length)));
+      }
+      section.appendChild(head);
+      if (collapsible && !isOpen) return section;
+      list.forEach(function (r) {
+        section.appendChild(renderReqCard(r, isOwner));
+      });
+      return section;
+    }
+
+    function renderRequests(data) {
+      requestsPanel.replaceChildren();
+      const summary = el('div', 'opp-summary');
+      const meta = el('div', 'opp-summary-meta');
+      const modeLabel = data.auto_mode === 'fallback_after_delay'
+        ? 'fallback ' + (data.fallback_delay_min || 30) + 'm'
+        : (data.auto_mode || 'off').replace(/_/g, ' ');
+      if (data.running) {
+        meta.appendChild(el('span', '', 'Matching open requests against Channels DVR...'));
+      } else if (data.updated_at) {
+        const when = new Date(data.updated_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+        meta.appendChild(el('span', '', 'Updated ' + when));
+        meta.appendChild(el('span', '', '· ' + (data.pending_count || 0) + ' waiting · ' + (data.approved_count || 0) + ' approved · ' + (data.airing_soon_count || 0) + ' airing soon'));
+        meta.appendChild(makeBadge('Auto-record: ' + modeLabel, data.auto_mode && data.auto_mode !== 'off' ? 'info' : ''));
+      } else {
+        meta.appendChild(el('span', '', 'No request check run yet'));
+        meta.appendChild(makeBadge('Auto-record: ' + modeLabel, ''));
+      }
+      summary.appendChild(meta);
+
+      if (data.is_owner) {
+        const btn = el('button', 'btn primary', data.running ? 'Refreshing...' : 'Refresh');
+        btn.type = 'button';
+        btn.disabled = !!data.running;
+        btn.addEventListener('click', function () {
+          btn.disabled = true;
+          act('refresh_requests', {}).then(function (r) {
+            if (r.ok) { toast(r.message || 'Refreshing requests', 'ok'); loadRequests(); }
+            else toast(r.error || 'Could not refresh', 'error');
+          });
+        });
+        summary.appendChild(btn);
+      }
+      requestsPanel.appendChild(summary);
+
+      if (data.error) {
+        const errBox = el('div', 'banner');
+        errBox.appendChild(el('div', 'row-title', 'Request check error'));
+        errBox.appendChild(el('div', 'row-sub', data.error));
+        requestsPanel.appendChild(errBox);
+      }
+
+      const filters = el('div', 'filter-bar');
+      filters.appendChild(makeReqFilterPills('state', [['all', 'All'], ['asked', 'Waiting'], ['approved', 'Approved']]));
+      filters.appendChild(makeReqFilterPills('match', [['airing', 'Airing Soon'], ['all', 'All Open']]));
+      filters.appendChild(makeReqFilterPills('media', [['all', 'All Media'], ['movie', 'Movies'], ['show', 'TV']]));
+      requestsPanel.appendChild(filters);
+
+      const items = (data.requests || []).filter(function (r) {
+        if (r.dismissed) return false;
+        if (reqFilter.state !== 'all' && r.state !== reqFilter.state) return false;
+        if (reqFilter.media !== 'all' && r.kind !== reqFilter.media) return false;
+        if (reqFilter.match === 'airing' && (!r.airings || r.airings.length === 0)) return false;
+        return true;
+      });
+
+      if (items.length === 0) {
+        requestsPanel.appendChild(el('div', 'empty', data.running ? 'Checking requests...' : 'No matching open requests found.'));
+        return;
+      }
+
+      const waitingDirect = items.filter(function (r) { return r.state === 'asked' && r.direct_count > 0; });
+      const approvedDirect = items.filter(function (r) { return r.state === 'approved' && r.direct_count > 0; });
+      const fastOnly = items.filter(function (r) { return r.direct_count === 0 && r.fast_count > 0; });
+      const noAirings = items.filter(function (r) { return !r.airings || r.airings.length === 0; });
+
+      const t1 = renderReqTier('Waiting for Approval · Airing Soon', waitingDirect, data.is_owner, false, true, null);
+      if (t1) requestsPanel.appendChild(t1);
+      const t2 = renderReqTier('Approved · Ready to Record', approvedDirect, data.is_owner, false, true, null);
+      if (t2) requestsPanel.appendChild(t2);
+      const t3 = renderReqTier('FAST Channels Only (Pluto / Samsung)', fastOnly, data.is_owner, true, reqFastOpen, function () {
+        reqFastOpen = !reqFastOpen;
+        renderRequests(data);
+      });
+      if (t3) requestsPanel.appendChild(t3);
+      if (reqFilter.match === 'all') {
+        const t4 = renderReqTier('No Upcoming Airings', noAirings, data.is_owner, false, true, null);
+        if (t4) requestsPanel.appendChild(t4);
+      }
+    }
   }
 
   function initRecord() {
@@ -1026,10 +1372,6 @@
     }
 
     load();
-    rpc('opportunities').then(function (data) {
-      lastOppData = data;
-      updateOppTabCount(data);
-    }).catch(function () {});
   }
 
   if (document.body.dataset.page === 'record') initRecord();

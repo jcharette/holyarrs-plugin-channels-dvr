@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -35,13 +36,14 @@ func main() {
 
 	if *probe {
 		if err := runProbe(ctx, cfg, *probeQuery); err != nil {
-			log.Error("probe failed", "err", err)
+			log.Error("probe failed", "err", strings.NewReplacer("\r", " ", "\n", " ").Replace(err.Error()))
 			os.Exit(1)
 		}
 		return
 	}
 
 	a := app.New(cfg, log)
+	a.SetStdin(os.Stdin)
 	if err := a.Run(ctx); err != nil {
 		log.Error("plugin stopped with error", "err", err)
 		os.Exit(1)
