@@ -174,6 +174,8 @@ type DVRFile struct {
 	Processed              bool      `json:"Processed"`
 	Corrupted              bool      `json:"Corrupted"`
 	Deleted                bool      `json:"Deleted"`
+	Watched                bool      `json:"Watched,omitempty"`
+	Favorited              bool      `json:"Favorited,omitempty"`
 	Duration               float64   `json:"Duration"`
 	CreatedAt              int64     `json:"CreatedAt"`
 	UpdatedAt              int64     `json:"UpdatedAt"`

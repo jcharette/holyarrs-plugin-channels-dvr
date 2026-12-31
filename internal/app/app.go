@@ -61,7 +61,7 @@ func New(cfg config.Config, log *slog.Logger) *App {
 	cache := channels.NewCache(dvr)
 	ha := holyarrs.NewClient(cfg.HolyArrsTarget, cfg.HolyArrsToken)
 	filter := match.NewSourceFilter(cfg.ExcludeSources)
-	imp := importer.NewManager(cfg, cache, ha, log)
+	imp := importer.NewManager(cfg, dvr, cache, ha, log)
 	sc := scanner.NewManager(cfg, dvr, cache, ha, filter, log)
 	rw := reqwatch.NewManager(cfg, dvr, cache, ha, filter, log)
 	imp.SetUpgradeCheck(sc.IsUpgradeJob)

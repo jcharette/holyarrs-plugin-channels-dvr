@@ -347,6 +347,47 @@ func (c *Client) deletePath(ctx context.Context, path string) error {
 	return nil
 }
 
+// DeleteFile moves a recorded file to Channels DVR's trash (never empties trash).
+func (c *Client) DeleteFile(ctx context.Context, fileID string) error {
+	if err := validatePathID(fileID); err != nil {
+		return fmt.Errorf("file id: %w", err)
+	}
+	return c.deletePath(ctx, "/dvr/files/"+url.PathEscape(fileID))
+}
+
+// MarkFileWatched marks a Channels DVR recording as watched.
+func (c *Client) MarkFileWatched(ctx context.Context, fileID string) error {
+	if err := validatePathID(fileID); err != nil {
+		return fmt.Errorf("file id: %w", err)
+	}
+	return c.putEmpty(ctx, "/dvr/files/"+url.PathEscape(fileID)+"/watch")
+}
+
+// MarkFileUnwatched marks a Channels DVR recording as unwatched.
+func (c *Client) MarkFileUnwatched(ctx context.Context, fileID string) error {
+	if err := validatePathID(fileID); err != nil {
+		return fmt.Errorf("file id: %w", err)
+	}
+	return c.deletePath(ctx, "/dvr/files/"+url.PathEscape(fileID)+"/watch")
+}
+
+func (c *Client) putEmpty(ctx context.Context, path string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, c.baseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("channels dvr %s: HTTP %d", path, resp.StatusCode)
+	}
+	return nil
+}
+
 func (c *Client) doJSON(req *http.Request, limit int64, dst any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {

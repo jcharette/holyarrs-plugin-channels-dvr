@@ -35,6 +35,42 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.AutoRecordRequests != AutoRecordReqOff || cfg.RequestFallbackDelayMin != DefaultRequestFallbackDelayMin {
 		t.Fatalf("unexpected request defaults: mode=%q delay=%d", cfg.AutoRecordRequests, cfg.RequestFallbackDelayMin)
 	}
+	if cfg.SyncWatchedToDVR || cfg.AutoCleanupMode != AutoCleanupOff || cfg.AutoCleanupAfterDays != DefaultAutoCleanupAfterDays {
+		t.Fatalf("unexpected cleanup defaults: sync=%v mode=%q days=%d", cfg.SyncWatchedToDVR, cfg.AutoCleanupMode, cfg.AutoCleanupAfterDays)
+	}
+}
+
+func TestLoadCleanupAndWatchSettings(t *testing.T) {
+	for _, mode := range []string{AutoCleanupOff, AutoCleanupImported, AutoCleanupImportedAndWatched} {
+		env := map[string]string{
+			"HOLYARRS_PLUGIN_SETTING_SYNC_WATCHED_TO_DVR":     "true",
+			"HOLYARRS_PLUGIN_SETTING_AUTO_CLEANUP_MODE":       mode,
+			"HOLYARRS_PLUGIN_SETTING_AUTO_CLEANUP_AFTER_DAYS": "0",
+		}
+		cfg, err := Load(func(k string) string { return env[k] }, false)
+		if err != nil {
+			t.Fatalf("Load(mode=%q) error = %v", mode, err)
+		}
+		if !cfg.SyncWatchedToDVR || cfg.AutoCleanupMode != mode || cfg.AutoCleanupAfterDays != 1 {
+			t.Fatalf("mode=%q got (%v, %q, %d)", mode, cfg.SyncWatchedToDVR, cfg.AutoCleanupMode, cfg.AutoCleanupAfterDays)
+		}
+	}
+
+	env := map[string]string{
+		"HOLYARRS_PLUGIN_SETTING_AUTO_CLEANUP_AFTER_DAYS": "999",
+	}
+	cfg, err := Load(func(k string) string { return env[k] }, false)
+	if err != nil {
+		t.Fatalf("Load(high days) error = %v", err)
+	}
+	if cfg.AutoCleanupAfterDays != 365 {
+		t.Fatalf("AutoCleanupAfterDays = %d, want 365", cfg.AutoCleanupAfterDays)
+	}
+
+	env["HOLYARRS_PLUGIN_SETTING_AUTO_CLEANUP_MODE"] = "nuclear"
+	if _, err := Load(func(k string) string { return env[k] }, false); err == nil {
+		t.Fatal("expected error for invalid auto_cleanup_mode")
+	}
 }
 
 func TestLoadRequestSettings(t *testing.T) {

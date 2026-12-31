@@ -387,3 +387,32 @@ func TestRPCRequestsAndHomeWidget(t *testing.T) {
 		t.Fatalf("widget link must not contain query or hash: %q", card.Rows[1].Link)
 	}
 }
+
+func TestRPCRecordingsCleanupAndPermissions(t *testing.T) {
+	a := New(config.Config{
+		ChannelsURL:          "http://127.0.0.1:8089",
+		ExcludeSources:       []string{"M3U-Tunarr"},
+		AutoCleanupMode:      config.AutoCleanupOff,
+		AutoCleanupAfterDays: 7,
+		SyncWatchedToDVR:     false,
+	}, nil)
+	ctx := context.Background()
+	member := &holyarrs.Viewer{ID: 2, Owner: false}
+	memberNonce := a.nonces.issue(member.ID)
+
+	ans, ok := a.handleRPC(ctx, "rpc/recordings/cb1.js", member)
+	if !ok || ans.Status != 200 || !strings.Contains(string(ans.Body), `"auto_cleanup_mode":"off"`) || !strings.Contains(string(ans.Body), `"auto_cleanup_after_days":7`) {
+		t.Fatalf("unexpected recordings response: ok=%v status=%d body=%s", ok, ans.Status, string(ans.Body))
+	}
+
+	p := base64.RawURLEncoding.EncodeToString([]byte(`{"file_id":"f1"}`))
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+memberNonce+"/delete_recording/"+p+"/cb2.js", member)
+	if !strings.Contains(string(ans.Body), "owner permission required") {
+		t.Fatalf("expected owner rejection for delete_recording, got %s", string(ans.Body))
+	}
+	wp := base64.RawURLEncoding.EncodeToString([]byte(`{"file_id":"f1","watched":true}`))
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+memberNonce+"/mark_watched_dvr/"+wp+"/cb3.js", member)
+	if !strings.Contains(string(ans.Body), "owner permission required") {
+		t.Fatalf("expected owner rejection for mark_watched_dvr, got %s", string(ans.Body))
+	}
+}

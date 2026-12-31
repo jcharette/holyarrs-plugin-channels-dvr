@@ -191,3 +191,21 @@ func (c *Client) ManualImport(ctx context.Context, items []ManualImportItem) (Ma
 	}
 	return out, nil
 }
+
+// AnyoneWatched is the response of GET /api/v1/library/watched-by-anyone.
+type AnyoneWatched struct {
+	Enabled bool    `json:"enabled"`
+	Titles  []int64 `json:"titles"`
+}
+
+// WatchedByAnyone fetches title IDs watched by any account on linked media servers.
+func (c *Client) WatchedByAnyone(ctx context.Context) (AnyoneWatched, error) {
+	var out AnyoneWatched
+	if err := c.doJSONLimit(ctx, c.api, http.MethodGet, "/api/v1/library/watched-by-anyone", 4<<20, nil, &out); err != nil {
+		return AnyoneWatched{}, err
+	}
+	if out.Titles == nil {
+		out.Titles = []int64{}
+	}
+	return out, nil
+}

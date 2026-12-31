@@ -133,10 +133,11 @@ func TestAutoImportComskipGateAndExistingGuard(t *testing.T) {
 		WaitForComskip:    true,
 		ComskipTimeoutMin: 30,
 	}
-	cache := channels.NewCache(channels.NewClient(dvrSrv.URL))
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
 	cache.Refresh(context.Background())
 
-	m := NewManager(cfg, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	m := NewManager(cfg, dvr, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
 	baseTime := time.Unix(1700000000, 0)
 	m.SetNow(func() time.Time { return baseTime })
 
@@ -273,10 +274,11 @@ func TestTrackedUpgradeAutoImportSafetyChecks(t *testing.T) {
 		WaitForComskip:    true,
 		ComskipTimeoutMin: 30,
 	}
-	cache := channels.NewCache(channels.NewClient(dvrSrv.URL))
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
 	cache.Refresh(context.Background())
 
-	m := NewManager(cfg, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	m := NewManager(cfg, dvr, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
 	m.SetUpgradeCheck(func(jobID string) bool { return jobID == "job-up" || jobID == "job-prot" })
 	m.Sync(context.Background())
 
@@ -288,5 +290,105 @@ func TestTrackedUpgradeAutoImportSafetyChecks(t *testing.T) {
 	}
 	if r, _ := m.state.get("f-prot"); r.Status != StatusSkippedExisting {
 		t.Fatalf("f-prot status = %q, want skipped_existing", r.Status)
+	}
+}
+
+func TestWatchSyncAndGuardedAutoCleanup(t *testing.T) {
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	var watchedCalls, deletedCalls []string
+	libPresent := map[int64]bool{10: true, 20: true, 30: false, 40: true}
+
+	dvrFiles := []channels.DVRFile{
+		{ID: "f-movie-w", Path: "M1.mpg", Completed: true, Airing: channels.Airing{Title: "Movie One", Categories: []string{"Movie"}}},
+		{ID: "f-movie-fav", Path: "M2.mpg", Completed: true, Favorited: true, Airing: channels.Airing{Title: "Movie Fav", Categories: []string{"Movie"}}},
+		{ID: "f-movie-gone", Path: "M3.mpg", Completed: true, Airing: channels.Airing{Title: "Movie Gone", Categories: []string{"Movie"}}},
+		{ID: "f-show", Path: "S1.mpg", Completed: true, Airing: channels.Airing{Title: "Show One", SeasonNumber: 1, EpisodeNumber: 1, Categories: []string{"Series"}}},
+	}
+
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr":
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/lineups":
+			_ = json.NewEncoder(w).Encode(channels.Lineups{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/jobs":
+			_ = json.NewEncoder(w).Encode([]channels.Job{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/rules":
+			_ = json.NewEncoder(w).Encode([]channels.Rule{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/files":
+			_ = json.NewEncoder(w).Encode(dvrFiles)
+		case r.Method == http.MethodPut:
+			watchedCalls = append(watchedCalls, r.URL.Path)
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodDelete:
+			deletedCalls = append(deletedCalls, r.URL.Path)
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer dvrSrv.Close()
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/library/watched-by-anyone":
+			_ = json.NewEncoder(w).Encode(holyarrs.AnyoneWatched{Enabled: true, Titles: []int64{10, 40}})
+		case "/api/v1/titles/10/copies":
+			if libPresent[10] {
+				_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{Files: []holyarrs.CopyFile{{ID: 1, State: "present"}}})
+			} else {
+				_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{})
+			}
+		case "/api/v1/titles/20/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{Files: []holyarrs.CopyFile{{ID: 2, State: "present"}}})
+		case "/api/v1/titles/30/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{})
+		case "/api/v1/titles/40/episodes":
+			fid := int64(4)
+			_ = json.NewEncoder(w).Encode(map[string]any{"episodes": []holyarrs.EpisodeView{{Season: 1, Episode: 1, Slots: []holyarrs.EpisodeSlot{{FileID: &fid}}}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer haSrv.Close()
+
+	cfg := config.Config{
+		HolyArrsTarget:       haSrv.URL,
+		HolyArrsToken:        "tok",
+		ChannelsURL:          dvrSrv.URL,
+		SyncWatchedToDVR:     true,
+		AutoCleanupMode:      config.AutoCleanupImportedAndWatched,
+		AutoCleanupAfterDays: 7,
+	}
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
+	cache.Refresh(context.Background())
+
+	m := NewManager(cfg, dvr, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	m.SetNow(func() time.Time { return now })
+	old := now.Add(-10 * 24 * time.Hour)
+	m.state.put(Record{FileID: "f-movie-w", Status: StatusImported, TitleID: 10, TitleKind: "movie", TitleName: "Movie One", ImportedAt: old, UpdatedAt: old})
+	m.state.put(Record{FileID: "f-movie-fav", Status: StatusImported, TitleID: 20, TitleKind: "movie", TitleName: "Movie Fav", ImportedAt: old, UpdatedAt: old})
+	m.state.put(Record{FileID: "f-movie-gone", Status: StatusImported, TitleID: 30, TitleKind: "movie", TitleName: "Movie Gone", ImportedAt: old, UpdatedAt: old})
+	m.state.put(Record{FileID: "f-show", Status: StatusImported, TitleID: 40, TitleKind: "show", TitleName: "Show One", Season: 1, Episode: 1, ImportedAt: old, UpdatedAt: old})
+
+	m.Sync(context.Background())
+
+	// Only f-movie-w (watched movie, not favorited, verified present) should be synced and trashed.
+	if len(watchedCalls) != 1 || watchedCalls[0] != "/dvr/files/f-movie-w/watch" {
+		t.Fatalf("watchedCalls = %v, want [/dvr/files/f-movie-w/watch]", watchedCalls)
+	}
+	if len(deletedCalls) != 1 || deletedCalls[0] != "/dvr/files/f-movie-w" {
+		t.Fatalf("deletedCalls = %v, want [/dvr/files/f-movie-w]", deletedCalls)
+	}
+
+	// Manual actions work directly.
+	if err := m.SetWatchedDVR(context.Background(), "f-show", false); err != nil {
+		t.Fatalf("SetWatchedDVR error: %v", err)
+	}
+	if err := m.DeleteFromDVR(context.Background(), "f-show"); err != nil {
+		t.Fatalf("DeleteFromDVR error: %v", err)
 	}
 }

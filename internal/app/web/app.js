@@ -393,7 +393,11 @@
       });
     }
 
+    let recFilter = 'all';
+    let lastRecData = null;
+
     function renderRecordings(data) {
+      lastRecData = data;
       recordingsPanel.replaceChildren();
       if (!data.folder_granted) {
         const warn = el('div', 'banner');
@@ -401,8 +405,43 @@
         warn.appendChild(el('div', 'row-sub', 'Open Add-ons → Channels DVR → Access and grant the read-only dvr folder (for example /data/pool/DVR) to enable importing recordings.'));
         recordingsPanel.appendChild(warn);
       }
-      if (!data.recordings || data.recordings.length === 0) {
-        recordingsPanel.appendChild(el('div', 'empty', 'No finished recordings found in Channels DVR yet.'));
+
+      const allRecs = data.recordings || [];
+      const importedCount = allRecs.filter(function (r) { return r.status === 'imported'; }).length;
+      const watchedCount = allRecs.filter(function (r) { return r.watched_dvr || (r.watched_library && r.watched_library_exact); }).length;
+
+      const summary = el('div', 'opp-summary');
+      const meta = el('div', 'opp-summary-meta');
+      meta.appendChild(el('span', '', allRecs.length + ' recordings · ' + importedCount + ' imported · ' + watchedCount + ' watched'));
+      const cleanMode = data.auto_cleanup_mode || 'off';
+      const cleanLabel = cleanMode === 'off' ? 'off' : cleanMode.replace(/_/g, ' ') + ' (' + (data.auto_cleanup_after_days || 7) + 'd)';
+      meta.appendChild(makeBadge('Auto-cleanup: ' + cleanLabel, cleanMode !== 'off' ? 'info' : ''));
+      meta.appendChild(makeBadge('Watch sync: ' + (data.sync_watched_to_dvr ? 'on' : 'off'), data.sync_watched_to_dvr ? 'info' : ''));
+      summary.appendChild(meta);
+      recordingsPanel.appendChild(summary);
+
+      const filters = el('div', 'filter-bar');
+      const fGroup = el('div', 'filter-group');
+      [['all', 'All'], ['action', 'Needs Action'], ['imported', 'Imported'], ['watched', 'Watched']].forEach(function (opt) {
+        const b = el('button', 'pill' + (recFilter === opt[0] ? ' active' : ''), opt[1]);
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          recFilter = opt[0];
+          if (lastRecData) renderRecordings(lastRecData);
+        });
+        fGroup.appendChild(b);
+      });
+      filters.appendChild(fGroup);
+      recordingsPanel.appendChild(filters);
+
+      const recs = allRecs.filter(function (r) {
+        if (recFilter === 'imported') return r.status === 'imported';
+        if (recFilter === 'watched') return !!(r.watched_dvr || (r.watched_library && r.watched_library_exact));
+        if (recFilter === 'action') return r.status === 'ready' || r.status === 'needs_match' || r.status === 'failed';
+        return true;
+      });
+      if (recs.length === 0) {
+        recordingsPanel.appendChild(el('div', 'empty', allRecs.length === 0 ? 'No finished recordings found in Channels DVR yet.' : 'No recordings match this filter.'));
         return;
       }
       const statusLabels = {
@@ -417,13 +456,18 @@
         failed: ['Failed', 'rec']
       };
       const card = el('div', 'card');
-      data.recordings.forEach(function (rec) {
+      recs.forEach(function (rec) {
         const row = el('div', 'row');
         const main = el('div', 'row-main');
         const tl = el('div', 'row-title', rec.title);
         const badges = el('span', 'badges');
         const stMeta = statusLabels[rec.status] || [rec.status, ''];
         badges.appendChild(makeBadge(stMeta[0], stMeta[1]));
+        if (rec.watched_dvr) badges.appendChild(makeBadge('Watched (DVR)', 'good'));
+        if (rec.watched_library && rec.watched_library_exact) badges.appendChild(makeBadge('Watched (Library)', 'info'));
+        else if (rec.watched_library) badges.appendChild(makeTag('Show watched'));
+        if (rec.favorited) badges.appendChild(makeTag('Favorited'));
+        if (rec.cleanup_eligible) badges.appendChild(makeBadge('Cleanup ready', 'warn'));
         if (rec.quality_label) badges.appendChild(makeTag(rec.quality_label));
         if (rec.source_badge) badges.appendChild(makeTag(rec.source_badge));
         if (rec.processed || rec.comskip_count > 0) badges.appendChild(makeBadge('Comskip ' + rec.comskip_count, 'good'));
@@ -438,78 +482,100 @@
         main.appendChild(el('div', 'row-sub', sub.join(' · ') || rec.path));
         row.appendChild(main);
 
-        if (data.is_owner && data.folder_granted && rec.completed && rec.status !== 'imported' && rec.status !== 'skipped_sports') {
+        if (data.is_owner && rec.completed) {
           const actions = el('div', 'actions');
-          if (rec.status === 'ready' || rec.status === 'failed') {
-            const impBtn = el('button', 'btn primary', 'Import');
-            impBtn.type = 'button';
-            impBtn.addEventListener('click', function () {
-              impBtn.disabled = true;
-              act('import_recording', { file_id: rec.file_id, title_id: rec.match_title_id || 0, season: rec.season || 0, episode: rec.episode || 0, replace: false }).then(function (r) {
-                if (r.ok) { toast(r.message || 'Imported', 'ok'); loadRecordings(); }
-                else toast(r.error || 'Import failed', 'error');
-              }).finally(function () { impBtn.disabled = false; });
-            });
-            actions.appendChild(impBtn);
-          }
-          if (rec.status === 'skipped_existing') {
-            actions.appendChild(confirmButton('Import & Replace', 'Confirm replace', 'danger', function () {
-              return act('import_recording', { file_id: rec.file_id, title_id: rec.match_title_id || 0, season: rec.season || 0, episode: rec.episode || 0, replace: true }).then(function (r) {
-                if (r.ok) { toast(r.message || 'Replaced', 'ok'); loadRecordings(); }
-                else toast(r.error || 'Replace failed', 'error');
+          if (data.folder_granted && rec.status !== 'imported' && rec.status !== 'skipped_sports') {
+            if (rec.status === 'ready' || rec.status === 'failed') {
+              const impBtn = el('button', 'btn primary', 'Import');
+              impBtn.type = 'button';
+              impBtn.addEventListener('click', function () {
+                impBtn.disabled = true;
+                act('import_recording', { file_id: rec.file_id, title_id: rec.match_title_id || 0, season: rec.season || 0, episode: rec.episode || 0, replace: false }).then(function (r) {
+                  if (r.ok) { toast(r.message || 'Imported', 'ok'); loadRecordings(); }
+                  else toast(r.error || 'Import failed', 'error');
+                }).finally(function () { impBtn.disabled = false; });
               });
-            }));
-          }
-          if (rec.status === 'needs_match') {
-            const matchBtn = el('button', 'btn', 'Pick Title');
-            matchBtn.type = 'button';
-            matchBtn.addEventListener('click', function () {
-              const existing = row.querySelector('.picker');
-              if (existing) { existing.remove(); return; }
-              const picker = el('div', 'picker');
-              picker.style.width = '100%';
-              picker.style.marginTop = '8px';
-              const form = el('form', 'search-bar');
-              const inp = el('input');
-              inp.type = 'search';
-              inp.value = rec.title;
-              const go = el('button', 'btn primary', 'Find');
-              go.type = 'submit';
-              form.appendChild(inp);
-              form.appendChild(go);
-              const results = el('div');
-              picker.appendChild(form);
-              picker.appendChild(results);
-              row.appendChild(picker);
-              form.addEventListener('submit', function (ev) {
-                ev.preventDefault();
-                rpc('libsearch/' + encodeB64URL({ q: inp.value })).then(function (lr) {
-                  results.replaceChildren();
-                  (lr.titles || []).forEach(function (t) {
-                    const b = el('button', 'btn', t.name + (t.year ? ' (' + t.year + ')' : '') + ' [' + t.kind + ']');
-                    b.type = 'button';
-                    b.style.marginRight = '6px';
-                    b.style.marginBottom = '6px';
-                    b.addEventListener('click', function () {
-                      act('import_recording', { file_id: rec.file_id, title_id: t.id, season: rec.season || 0, episode: rec.episode || 0, replace: false }).then(function (r) {
-                        if (r.ok) { toast(r.message || 'Imported', 'ok'); loadRecordings(); }
-                        else toast(r.error || 'Import failed', 'error');
+              actions.appendChild(impBtn);
+            }
+            if (rec.status === 'skipped_existing') {
+              actions.appendChild(confirmButton('Import & Replace', 'Confirm replace', 'danger', function () {
+                return act('import_recording', { file_id: rec.file_id, title_id: rec.match_title_id || 0, season: rec.season || 0, episode: rec.episode || 0, replace: true }).then(function (r) {
+                  if (r.ok) { toast(r.message || 'Replaced', 'ok'); loadRecordings(); }
+                  else toast(r.error || 'Replace failed', 'error');
+                });
+              }));
+            }
+            if (rec.status === 'needs_match') {
+              const matchBtn = el('button', 'btn', 'Pick Title');
+              matchBtn.type = 'button';
+              matchBtn.addEventListener('click', function () {
+                const existing = row.querySelector('.picker');
+                if (existing) { existing.remove(); return; }
+                const picker = el('div', 'picker');
+                picker.style.width = '100%';
+                picker.style.marginTop = '8px';
+                const form = el('form', 'search-bar');
+                const inp = el('input');
+                inp.type = 'search';
+                inp.value = rec.title;
+                const go = el('button', 'btn primary', 'Find');
+                go.type = 'submit';
+                form.appendChild(inp);
+                form.appendChild(go);
+                const results = el('div');
+                picker.appendChild(form);
+                picker.appendChild(results);
+                row.appendChild(picker);
+                form.addEventListener('submit', function (ev) {
+                  ev.preventDefault();
+                  rpc('libsearch/' + encodeB64URL({ q: inp.value })).then(function (lr) {
+                    results.replaceChildren();
+                    (lr.titles || []).forEach(function (t) {
+                      const b = el('button', 'btn', t.name + (t.year ? ' (' + t.year + ')' : '') + ' [' + t.kind + ']');
+                      b.type = 'button';
+                      b.style.marginRight = '6px';
+                      b.style.marginBottom = '6px';
+                      b.addEventListener('click', function () {
+                        act('import_recording', { file_id: rec.file_id, title_id: t.id, season: rec.season || 0, episode: rec.episode || 0, replace: false }).then(function (r) {
+                          if (r.ok) { toast(r.message || 'Imported', 'ok'); loadRecordings(); }
+                          else toast(r.error || 'Import failed', 'error');
+                        });
                       });
+                      results.appendChild(b);
                     });
-                    results.appendChild(b);
                   });
                 });
               });
-            });
-            actions.appendChild(matchBtn);
+              actions.appendChild(matchBtn);
+            }
+            if (rec.status !== 'dismissed') {
+              const disBtn = el('button', 'btn', 'Dismiss');
+              disBtn.type = 'button';
+              disBtn.addEventListener('click', function () {
+                act('dismiss_recording', { file_id: rec.file_id }).then(function () { loadRecordings(); });
+              });
+              actions.appendChild(disBtn);
+            }
           }
-          if (rec.status !== 'dismissed') {
-            actions.appendChild(el('button', 'btn', 'Dismiss'));
-            actions.lastChild.type = 'button';
-            actions.lastChild.addEventListener('click', function () {
-              act('dismiss_recording', { file_id: rec.file_id }).then(function () { loadRecordings(); });
+
+          const watchBtn = el('button', 'btn', rec.watched_dvr ? 'Mark Unwatched' : 'Mark Watched');
+          watchBtn.type = 'button';
+          watchBtn.addEventListener('click', function () {
+            watchBtn.disabled = true;
+            act('mark_watched_dvr', { file_id: rec.file_id, watched: !rec.watched_dvr }).then(function (r) {
+              if (r.ok) { toast(r.message || 'Updated', 'ok'); loadRecordings(); }
+              else toast(r.error || 'Could not update watched state', 'error');
+            }).finally(function () { watchBtn.disabled = false; });
+          });
+          actions.appendChild(watchBtn);
+
+          actions.appendChild(confirmButton('Remove from DVR', 'Confirm trash', 'danger', function () {
+            return act('delete_recording', { file_id: rec.file_id }).then(function (r) {
+              if (r.ok) { toast(r.message || 'Moved to trash', 'ok'); loadRecordings(); }
+              else toast(r.error || 'Could not remove recording', 'error');
             });
-          }
+          }));
+
           row.appendChild(actions);
         }
         card.appendChild(row);

@@ -93,3 +93,23 @@ func TestWatchEvents(t *testing.T) {
 		t.Errorf("ev[1] = %+v", got[1])
 	}
 }
+
+func TestWatchedByAnyone(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/library/watched-by-anyone" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"enabled": true, "titles": []int64{10, 42}})
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "tok")
+	got, err := c.WatchedByAnyone(context.Background())
+	if err != nil {
+		t.Fatalf("WatchedByAnyone error: %v", err)
+	}
+	if !got.Enabled || len(got.Titles) != 2 || got.Titles[0] != 10 || got.Titles[1] != 42 {
+		t.Fatalf("unexpected response: %+v", got)
+	}
+}

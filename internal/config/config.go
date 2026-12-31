@@ -29,6 +29,11 @@ const (
 	AutoRecordReqFallback          = "fallback_after_delay"
 	DefaultAutoRecordRequests      = AutoRecordReqOff
 	DefaultRequestFallbackDelayMin = 30
+	AutoCleanupOff                 = "off"
+	AutoCleanupImported            = "imported"
+	AutoCleanupImportedAndWatched  = "imported_and_watched"
+	DefaultAutoCleanupMode         = AutoCleanupOff
+	DefaultAutoCleanupAfterDays    = 7
 )
 
 // Config holds runtime configuration parsed from HolyArrs plugin env vars.
@@ -51,6 +56,9 @@ type Config struct {
 	AutoRecordMaxPending    int
 	AutoRecordRequests      string
 	RequestFallbackDelayMin int
+	SyncWatchedToDVR        bool
+	AutoCleanupMode         string
+	AutoCleanupAfterDays    int
 }
 
 // Load reads environment variables provided by the HolyArrs Plugin Engine.
@@ -76,6 +84,8 @@ func Load(getenv func(string) string, requireHolyArrs bool) (Config, error) {
 		AutoRecordMaxPending:    DefaultAutoRecordMaxPending,
 		AutoRecordRequests:      DefaultAutoRecordRequests,
 		RequestFallbackDelayMin: DefaultRequestFallbackDelayMin,
+		AutoCleanupMode:         DefaultAutoCleanupMode,
+		AutoCleanupAfterDays:    DefaultAutoCleanupAfterDays,
 	}
 	if cfg.ChannelsURL == "" {
 		cfg.ChannelsURL = DefaultChannelsURL
@@ -169,6 +179,24 @@ func Load(getenv func(string) string, requireHolyArrs bool) (Config, error) {
 			return Config{}, fmt.Errorf("request_fallback_delay_min: %w", err)
 		}
 		cfg.RequestFallbackDelayMin = n
+	}
+	if v := strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_SYNC_WATCHED_TO_DVR")); v != "" {
+		cfg.SyncWatchedToDVR = parseBool(v)
+	}
+	if v := strings.ToLower(strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_AUTO_CLEANUP_MODE"))); v != "" {
+		switch v {
+		case AutoCleanupOff, AutoCleanupImported, AutoCleanupImportedAndWatched:
+			cfg.AutoCleanupMode = v
+		default:
+			return Config{}, fmt.Errorf("auto_cleanup_mode: invalid mode %q", v)
+		}
+	}
+	if v := strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_AUTO_CLEANUP_AFTER_DAYS")); v != "" {
+		n, err := parseClampedInt(v, 1, 365)
+		if err != nil {
+			return Config{}, fmt.Errorf("auto_cleanup_after_days: %w", err)
+		}
+		cfg.AutoCleanupAfterDays = n
 	}
 
 	if requireHolyArrs {

@@ -110,6 +110,38 @@ func TestClientReadAndWrite(t *testing.T) {
 	}
 }
 
+func TestClientFileWatchAndDelete(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL)
+	ctx := context.Background()
+
+	if err := c.MarkFileWatched(ctx, "42"); err != nil {
+		t.Fatalf("MarkFileWatched error: %v", err)
+	}
+	if err := c.MarkFileUnwatched(ctx, "42"); err != nil {
+		t.Fatalf("MarkFileUnwatched error: %v", err)
+	}
+	if err := c.DeleteFile(ctx, "42"); err != nil {
+		t.Fatalf("DeleteFile error: %v", err)
+	}
+	want := []string{"PUT /dvr/files/42/watch", "DELETE /dvr/files/42/watch", "DELETE /dvr/files/42"}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("calls = %v, want %v", calls, want)
+	}
+	if err := c.DeleteFile(ctx, "../evil"); err == nil {
+		t.Fatal("expected error for invalid file id")
+	}
+	if err := c.MarkFileWatched(ctx, "a/b"); err == nil {
+		t.Fatal("expected error for invalid file id")
+	}
+}
+
 func TestSearchTitleAiringsUsesGroupsAndCachesRefs(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

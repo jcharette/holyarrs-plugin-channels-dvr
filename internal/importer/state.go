@@ -35,6 +35,8 @@ type Record struct {
 	Target           string    `json:"target,omitempty"`
 	Error            string    `json:"error,omitempty"`
 	FirstCompletedAt time.Time `json:"first_completed_at,omitempty"`
+	ImportedAt       time.Time `json:"imported_at,omitempty"`
+	CleanedUpAt      time.Time `json:"cleaned_up_at,omitempty"`
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 

@@ -1,7 +1,7 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": "jc",
   "description": "View Channels DVR schedules, see Airing Soon badges on library titles, auto-import finished recordings, and expose upcoming airings to HolyArrs Quality Rules.",
   "support_url": "https://github.com/HolyArrs/HolyArrs-Plugins",
@@ -146,6 +146,32 @@
       "type": "number",
       "default": "30",
       "help": "Minutes to wait after approval before fallback_after_delay auto-schedules a Channels DVR recording."
+    },
+    {
+      "key": "sync_watched_to_dvr",
+      "label": "Sync Library watched status to Channels DVR",
+      "type": "toggle",
+      "default": "false",
+      "help": "Mark imported movie recordings as watched in Channels DVR when HolyArrs watch history shows they were watched."
+    },
+    {
+      "key": "auto_cleanup_mode",
+      "label": "Auto-cleanup DVR recordings",
+      "type": "select",
+      "options": [
+        "off",
+        "imported",
+        "imported_and_watched"
+      ],
+      "default": "off",
+      "help": "Move verified-imported Channels DVR recordings to Channels DVR trash after the retention window (never empties trash)."
+    },
+    {
+      "key": "auto_cleanup_after_days",
+      "label": "Auto-cleanup retention (days)",
+      "type": "number",
+      "default": "7",
+      "help": "Days to keep an imported recording in Channels DVR before automatic cleanup moves it to trash."
     }
   ]
 }

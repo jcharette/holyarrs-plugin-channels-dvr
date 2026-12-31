@@ -18,41 +18,52 @@ import (
 
 // RecordingView combines a Channels DVR file with its current import status.
 type RecordingView struct {
-	FileID        string `json:"file_id"`
-	Title         string `json:"title"`
-	EpisodeTitle  string `json:"episode_title,omitempty"`
-	Category      string `json:"category"`
-	Season        int    `json:"season,omitempty"`
-	Episode       int    `json:"episode,omitempty"`
-	Channel       string `json:"channel"`
-	SourceBadge   string `json:"source_badge"`
-	Path          string `json:"path"`
-	CreatedAt     int64  `json:"created_at"`
-	Completed     bool   `json:"completed"`
-	Processed     bool   `json:"processed"`
-	ComskipCount  int    `json:"comskip_count"`
-	Status        string `json:"status"`
-	MatchTitleID  int64  `json:"match_title_id,omitempty"`
-	MatchName     string `json:"match_name,omitempty"`
-	MatchKind     string `json:"match_kind,omitempty"`
-	Target        string `json:"target,omitempty"`
-	Error         string `json:"error,omitempty"`
-	HasLocalFile  bool   `json:"has_local_file"`
-	QualityLabel  string `json:"quality_label,omitempty"`
-	FolderGranted bool   `json:"folder_granted"`
+	FileID              string `json:"file_id"`
+	Title               string `json:"title"`
+	EpisodeTitle        string `json:"episode_title,omitempty"`
+	Category            string `json:"category"`
+	Season              int    `json:"season,omitempty"`
+	Episode             int    `json:"episode,omitempty"`
+	Channel             string `json:"channel"`
+	SourceBadge         string `json:"source_badge"`
+	Path                string `json:"path"`
+	CreatedAt           int64  `json:"created_at"`
+	Completed           bool   `json:"completed"`
+	Processed           bool   `json:"processed"`
+	ComskipCount        int    `json:"comskip_count"`
+	Status              string `json:"status"`
+	MatchTitleID        int64  `json:"match_title_id,omitempty"`
+	MatchName           string `json:"match_name,omitempty"`
+	MatchKind           string `json:"match_kind,omitempty"`
+	Target              string `json:"target,omitempty"`
+	Error               string `json:"error,omitempty"`
+	HasLocalFile        bool   `json:"has_local_file"`
+	QualityLabel        string `json:"quality_label,omitempty"`
+	FolderGranted       bool   `json:"folder_granted"`
+	WatchedDVR          bool   `json:"watched_dvr,omitempty"`
+	WatchedLibrary      bool   `json:"watched_library,omitempty"`
+	WatchedLibraryExact bool   `json:"watched_library_exact,omitempty"`
+	Favorited           bool   `json:"favorited,omitempty"`
+	ImportedAt          int64  `json:"imported_at,omitempty"`
+	CleanupEligible     bool   `json:"cleanup_eligible,omitempty"`
 }
 
-// Manager coordinates post-Comskip non-destructive imports into HolyArrs.
+// Manager coordinates post-Comskip non-destructive imports, watch sync, and guarded DVR cleanup.
 type Manager struct {
 	cfg   config.Config
+	dvr   *channels.Client
 	cache *channels.Cache
 	ha    *holyarrs.Client
 	state *stateStore
 	log   *slog.Logger
 	now   func() time.Time
 
-	syncMu       sync.Mutex
-	upgradeCheck func(jobID string) bool
+	syncMu         sync.Mutex
+	upgradeCheck   func(jobID string) bool
+	watchMu        sync.RWMutex
+	watchEnabled   bool
+	watchedTitles  map[int64]bool
+	watchFetchedAt time.Time
 }
 
 // SetUpgradeCheck registers a callback that reports whether a Channels DVR
@@ -62,17 +73,19 @@ func (m *Manager) SetUpgradeCheck(fn func(jobID string) bool) {
 }
 
 // NewManager constructs an import Manager.
-func NewManager(cfg config.Config, cache *channels.Cache, ha *holyarrs.Client, log *slog.Logger) *Manager {
+func NewManager(cfg config.Config, dvr *channels.Client, cache *channels.Cache, ha *holyarrs.Client, log *slog.Logger) *Manager {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Manager{
-		cfg:   cfg,
-		cache: cache,
-		ha:    ha,
-		state: newStateStore(cfg.DataDir),
-		log:   log,
-		now:   time.Now,
+		cfg:           cfg,
+		dvr:           dvr,
+		cache:         cache,
+		ha:            ha,
+		state:         newStateStore(cfg.DataDir),
+		log:           log,
+		now:           time.Now,
+		watchedTitles: make(map[int64]bool),
 	}
 }
 
@@ -219,9 +232,10 @@ func (m *Manager) Sync(ctx context.Context) {
 		}
 		if len(res.Results) > 0 && res.Results[0].Outcome == "placed" {
 			rec.Status = StatusImported
+			rec.ImportedAt = now
 			rec.Target = res.Results[0].Target
 			rec.Error = ""
-			m.log.Info("auto-imported recording", "file_id", f.ID, "title", matched.Name, "target", rec.Target)
+			m.log.Info("auto-imported recording", "file_id", logSafe(f.ID), "title", logSafe(matched.Name), "target", logSafe(rec.Target))
 		} else {
 			rec.Status = StatusFailed
 			if len(res.Results) > 0 && res.Results[0].Error != "" {
@@ -232,6 +246,8 @@ func (m *Manager) Sync(ctx context.Context) {
 		}
 		m.state.put(rec)
 	}
+
+	m.syncWatchedAndCleanup(ctx, snap, now)
 }
 
 // ManualTrigger runs an owner-initiated hardlink/copy import for fileID.
@@ -303,6 +319,7 @@ func (m *Manager) ManualTrigger(ctx context.Context, fileID string, titleID int6
 	}
 	if len(resp.Results) > 0 && resp.Results[0].Outcome == "placed" {
 		rec.Status = StatusImported
+		rec.ImportedAt = m.now()
 		rec.TitleID = matched.ID
 		rec.TitleName = matched.Name
 		rec.TitleKind = matched.Kind
@@ -333,9 +350,189 @@ func (m *Manager) Dismiss(fileID string) {
 	m.state.put(rec)
 }
 
+// CleanupMeta returns current cleanup/watch-sync configuration and HolyArrs watch-history state.
+func (m *Manager) CleanupMeta() (mode string, days int, syncWatched bool, watchEnabled bool) {
+	m.watchMu.RLock()
+	watchEnabled = m.watchEnabled
+	m.watchMu.RUnlock()
+	return m.cfg.AutoCleanupMode, m.cfg.AutoCleanupAfterDays, m.cfg.SyncWatchedToDVR, watchEnabled
+}
+
+// DeleteFromDVR moves a recording to Channels DVR's trash (never empties trash).
+func (m *Manager) DeleteFromDVR(ctx context.Context, fileID string) error {
+	if strings.TrimSpace(fileID) == "" {
+		return errors.New("file_id is required")
+	}
+	if m.dvr == nil {
+		return errors.New("channels dvr client unavailable")
+	}
+	if err := m.dvr.DeleteFile(ctx, fileID); err != nil {
+		return err
+	}
+	if rec, ok := m.state.get(fileID); ok {
+		rec.CleanedUpAt = m.now()
+		rec.UpdatedAt = m.now()
+		m.state.put(rec)
+	}
+	return nil
+}
+
+// SetWatchedDVR toggles a recording's watched state on Channels DVR.
+func (m *Manager) SetWatchedDVR(ctx context.Context, fileID string, watched bool) error {
+	if strings.TrimSpace(fileID) == "" {
+		return errors.New("file_id is required")
+	}
+	if m.dvr == nil {
+		return errors.New("channels dvr client unavailable")
+	}
+	if watched {
+		return m.dvr.MarkFileWatched(ctx, fileID)
+	}
+	return m.dvr.MarkFileUnwatched(ctx, fileID)
+}
+
+func (m *Manager) refreshWatched(ctx context.Context, now time.Time) {
+	m.watchMu.RLock()
+	fresh := !m.watchFetchedAt.IsZero() && now.Sub(m.watchFetchedAt) < 5*time.Minute
+	m.watchMu.RUnlock()
+	if fresh || m.ha == nil {
+		return
+	}
+	aw, err := m.ha.WatchedByAnyone(ctx)
+	if err != nil {
+		m.log.Debug("watched-by-anyone fetch failed", "err", logSafe(err.Error()))
+		return
+	}
+	titles := make(map[int64]bool, len(aw.Titles))
+	for _, id := range aw.Titles {
+		titles[id] = true
+	}
+	m.watchMu.Lock()
+	m.watchEnabled = aw.Enabled
+	m.watchedTitles = titles
+	m.watchFetchedAt = now
+	m.watchMu.Unlock()
+}
+
+func (m *Manager) syncWatchedAndCleanup(ctx context.Context, snap channels.Snapshot, now time.Time) {
+	m.refreshWatched(ctx, now)
+
+	m.watchMu.RLock()
+	watchOn := m.watchEnabled
+	watchedMap := m.watchedTitles
+	m.watchMu.RUnlock()
+
+	if m.dvr == nil {
+		return
+	}
+
+	const maxCleanupsPerSync = 10
+	cleanups := 0
+	retention := time.Duration(m.cfg.AutoCleanupAfterDays) * 24 * time.Hour
+
+	for _, f := range snap.Files {
+		if ctx.Err() != nil {
+			return
+		}
+		if f.ID == "" || f.Deleted || !f.Completed {
+			continue
+		}
+		rec, ok := m.state.get(f.ID)
+		if !ok || rec.TitleID <= 0 {
+			continue
+		}
+
+		// Watch-status sync: movies only (HolyArrs watched-by-anyone is title-level, not episode-level).
+		watchedLibExact := rec.TitleKind == "movie" && watchOn && watchedMap[rec.TitleID]
+		dvrWatched := f.Watched
+		if m.cfg.SyncWatchedToDVR && watchedLibExact && !dvrWatched {
+			if err := m.dvr.MarkFileWatched(ctx, f.ID); err != nil {
+				m.log.Warn("watch sync to DVR failed", "file_id", logSafe(f.ID), "err", logSafe(err.Error()))
+			} else {
+				dvrWatched = true
+				m.log.Info("synced watched status to DVR", "file_id", logSafe(f.ID), "title", logSafe(rec.TitleName))
+			}
+		}
+
+		// Guarded auto-cleanup: only verified-imported, non-favorited recordings past retention.
+		if m.cfg.AutoCleanupMode == config.AutoCleanupOff || cleanups >= maxCleanupsPerSync {
+			continue
+		}
+		if f.Favorited || rec.Status != StatusImported || !rec.CleanedUpAt.IsZero() {
+			continue
+		}
+		impAt := rec.ImportedAt
+		if impAt.IsZero() {
+			impAt = rec.UpdatedAt
+		}
+		if impAt.IsZero() || now.Sub(impAt) < retention {
+			continue
+		}
+		if m.cfg.AutoCleanupMode == config.AutoCleanupImportedAndWatched && !dvrWatched && !watchedLibExact {
+			continue
+		}
+		if !m.verifyLibraryHasFile(ctx, rec) {
+			m.log.Debug("skipping DVR cleanup; library copy not verified present", "file_id", logSafe(f.ID), "title", logSafe(rec.TitleName))
+			continue
+		}
+		if err := m.dvr.DeleteFile(ctx, f.ID); err != nil {
+			m.log.Warn("DVR auto-cleanup failed", "file_id", logSafe(f.ID), "err", logSafe(err.Error()))
+			continue
+		}
+		rec.CleanedUpAt = now
+		rec.UpdatedAt = now
+		m.state.put(rec)
+		cleanups++
+		m.log.Info("moved imported recording to DVR trash", "file_id", logSafe(f.ID), "title", logSafe(rec.TitleName))
+	}
+}
+
+func (m *Manager) verifyLibraryHasFile(ctx context.Context, rec Record) bool {
+	if rec.TitleID <= 0 {
+		return false
+	}
+	if strings.ToLower(rec.TitleKind) == "movie" {
+		copies, err := m.ha.GetTitleCopies(ctx, rec.TitleID)
+		if err != nil {
+			return false
+		}
+		for _, cf := range copies.Files {
+			if cf.State == "present" {
+				return true
+			}
+		}
+		return false
+	}
+	if rec.Season <= 0 || rec.Episode <= 0 {
+		return false
+	}
+	eps, err := m.ha.GetTitleEpisodes(ctx, rec.TitleID)
+	if err != nil {
+		return false
+	}
+	for _, ep := range eps {
+		if ep.Season == rec.Season && ep.Episode == rec.Episode {
+			for _, sl := range ep.Slots {
+				if sl.FileID != nil && !sl.FileMissing {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return false
+}
+
 // List returns Recordings inbox entries sorted newest first.
 func (m *Manager) List() []RecordingView {
 	files := m.cache.Snapshot().Files
+	now := m.now()
+	retention := time.Duration(m.cfg.AutoCleanupAfterDays) * 24 * time.Hour
+	m.watchMu.RLock()
+	watchOn := m.watchEnabled
+	watchedMap := m.watchedTitles
+	m.watchMu.RUnlock()
+
 	out := make([]RecordingView, 0, len(files))
 	for _, f := range files {
 		if f.Deleted {
@@ -359,30 +556,49 @@ func (m *Manager) List() []RecordingView {
 			_, _, err := SafeFilePath(m.cfg.DVRFolder, f.Path)
 			localOK = err == nil
 		}
+		watchedLib := ok && watchOn && rec.TitleID > 0 && watchedMap[rec.TitleID]
+		watchedLibExact := watchedLib && rec.TitleKind == "movie"
+		impAt := rec.ImportedAt
+		if impAt.IsZero() && rec.Status == StatusImported {
+			impAt = rec.UpdatedAt
+		}
+		var impUnix int64
+		if !impAt.IsZero() {
+			impUnix = impAt.Unix()
+		}
+		cleanupElig := ok && rec.Status == StatusImported && !f.Favorited && f.Completed && !impAt.IsZero() && now.Sub(impAt) >= retention &&
+			(m.cfg.AutoCleanupMode != config.AutoCleanupImportedAndWatched || f.Watched || watchedLibExact)
+
 		ch := f.Airing.Channel
 		out = append(out, RecordingView{
-			FileID:        f.ID,
-			Title:         f.Airing.Title,
-			EpisodeTitle:  f.Airing.EpisodeTitle,
-			Category:      cat,
-			Season:        f.Airing.SeasonNumber,
-			Episode:       f.Airing.EpisodeNumber,
-			Channel:       ch,
-			SourceBadge:   match.SourceBadge(f.Airing),
-			Path:          f.Path,
-			CreatedAt:     f.CreatedAt,
-			Completed:     f.Completed,
-			Processed:     f.Processed,
-			ComskipCount:  len(f.Commercials),
-			Status:        status,
-			MatchTitleID:  rec.TitleID,
-			MatchName:     rec.TitleName,
-			MatchKind:     rec.TitleKind,
-			Target:        rec.Target,
-			Error:         rec.Error,
-			HasLocalFile:  localOK,
-			QualityLabel:  match.EstimateQuality(f.Airing).Label,
-			FolderGranted: m.cfg.DVRFolder != "",
+			FileID:              f.ID,
+			Title:               f.Airing.Title,
+			EpisodeTitle:        f.Airing.EpisodeTitle,
+			Category:            cat,
+			Season:              f.Airing.SeasonNumber,
+			Episode:             f.Airing.EpisodeNumber,
+			Channel:             ch,
+			SourceBadge:         match.SourceBadge(f.Airing),
+			Path:                f.Path,
+			CreatedAt:           f.CreatedAt,
+			Completed:           f.Completed,
+			Processed:           f.Processed,
+			ComskipCount:        len(f.Commercials),
+			Status:              status,
+			MatchTitleID:        rec.TitleID,
+			MatchName:           rec.TitleName,
+			MatchKind:           rec.TitleKind,
+			Target:              rec.Target,
+			Error:               rec.Error,
+			HasLocalFile:        localOK,
+			QualityLabel:        match.EstimateQuality(f.Airing).Label,
+			FolderGranted:       m.cfg.DVRFolder != "",
+			WatchedDVR:          f.Watched,
+			WatchedLibrary:      watchedLib,
+			WatchedLibraryExact: watchedLibExact,
+			Favorited:           f.Favorited,
+			ImportedAt:          impUnix,
+			CleanupEligible:     cleanupElig,
 		})
 	}
 	slices.SortFunc(out, func(a, b RecordingView) int {
@@ -575,4 +791,8 @@ func buildImportItem(fullPath string, title holyarrs.TitleSummary, slotID int64,
 
 func isTerminalStatus(st string) bool {
 	return st == StatusImported || st == StatusDismissed || st == StatusSkippedSports
+}
+
+func logSafe(s string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(s)
 }

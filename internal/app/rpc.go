@@ -581,26 +581,67 @@ func (a *App) rpcAction(ctx context.Context, nonce, action, encBody string, view
 		a.updateHomeWidget(actCtx, a.cache.Snapshot())
 		return actionResponse{OK: true, Action: action, Message: "Dismissed request"}
 
+	case "delete_recording":
+		var in struct {
+			FileID string `json:"file_id"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.FileID == "" {
+			return actionResponse{OK: false, Action: action, Error: "file_id is required"}
+		}
+		if err := a.importer.DeleteFromDVR(actCtx, in.FileID); err != nil {
+			return actionResponse{OK: false, Action: action, Error: err.Error()}
+		}
+		snap := a.cache.Refresh(actCtx)
+		a.updateHomeWidget(actCtx, snap)
+		return actionResponse{OK: true, Action: action, ID: in.FileID, Message: "Moved recording to Channels DVR trash"}
+
+	case "mark_watched_dvr":
+		var in struct {
+			FileID  string `json:"file_id"`
+			Watched bool   `json:"watched"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.FileID == "" {
+			return actionResponse{OK: false, Action: action, Error: "file_id is required"}
+		}
+		if err := a.importer.SetWatchedDVR(actCtx, in.FileID, in.Watched); err != nil {
+			return actionResponse{OK: false, Action: action, Error: err.Error()}
+		}
+		a.cache.Refresh(actCtx)
+		msg := "Marked unwatched on Channels DVR"
+		if in.Watched {
+			msg = "Marked watched on Channels DVR"
+		}
+		return actionResponse{OK: true, Action: action, ID: in.FileID, Message: msg}
+
 	default:
 		return actionResponse{OK: false, Action: action, Error: fmt.Sprintf("unknown action %q", action)}
 	}
 }
 
 type recordingsResponse struct {
-	OK            bool                     `json:"ok"`
-	IsOwner       bool                     `json:"is_owner"`
-	FolderGranted bool                     `json:"folder_granted"`
-	AutoImport    bool                     `json:"auto_import"`
-	Recordings    []importer.RecordingView `json:"recordings"`
+	OK                   bool                     `json:"ok"`
+	IsOwner              bool                     `json:"is_owner"`
+	FolderGranted        bool                     `json:"folder_granted"`
+	AutoImport           bool                     `json:"auto_import"`
+	AutoCleanupMode      string                   `json:"auto_cleanup_mode"`
+	AutoCleanupAfterDays int                      `json:"auto_cleanup_after_days"`
+	SyncWatchedToDVR     bool                     `json:"sync_watched_to_dvr"`
+	WatchHistoryEnabled  bool                     `json:"watch_history_enabled"`
+	Recordings           []importer.RecordingView `json:"recordings"`
 }
 
 func (a *App) rpcRecordings(viewer *holyarrs.Viewer) recordingsResponse {
+	mode, days, syncWatched, watchOn := a.importer.CleanupMeta()
 	return recordingsResponse{
-		OK:            true,
-		IsOwner:       viewer != nil && viewer.Owner,
-		FolderGranted: a.cfg.DVRFolder != "",
-		AutoImport:    a.cfg.AutoImportEnabled,
-		Recordings:    a.importer.List(),
+		OK:                   true,
+		IsOwner:              viewer != nil && viewer.Owner,
+		FolderGranted:        a.cfg.DVRFolder != "",
+		AutoImport:           a.cfg.AutoImportEnabled,
+		AutoCleanupMode:      mode,
+		AutoCleanupAfterDays: days,
+		SyncWatchedToDVR:     syncWatched,
+		WatchHistoryEnabled:  watchOn,
+		Recordings:           a.importer.List(),
 	}
 }
 
