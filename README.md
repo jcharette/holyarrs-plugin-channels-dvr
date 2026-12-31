@@ -20,7 +20,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o plugin ./cmd/channels-dvr
 ```
 Copy `holyarrs-plugin.json` and `plugin` (real files, not symlinks) into `<holyarrs-config>/plugins/_dev/channels-dvr/`, enable **Developer mode** under **Add-ons → Add → Build with code**, install **Channels DVR**, and:
 1. Add your Channels DVR `host:port` (hostname, not IP) under **Also allow your own server** and set **Channels DVR URL** in plugin settings.
-2. *(Optional, Slice 2a)* Grant the read-only `dvr` folder (e.g. your DVR mount inside the container) and enable **Auto-import finished recordings**.
+2. *(Optional, Slice 2a)* Grant the read-only `dvr` folder (e.g. your DVR mount inside the container), add the same path under HolyArrs **Settings → Import Folders** (`extra_folders`) so `POST /api/v1/manual-import` can read from it, and enable **Auto-import finished recordings**.
 3. *(Optional, Slice 2b)* Add an Indexer (`plugin://channels-dvr`, protocol `channels-dvr`) and a Downloader (kind `plugin`, address `plugin://channels-dvr`, type `channels-dvr`, keep **Remove after import** off).
 
 ## Verification

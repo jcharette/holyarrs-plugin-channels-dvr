@@ -69,7 +69,7 @@ func EstimateQuality(a channels.Airing) QualityEstimate {
 	}
 	estBytes := (bytesPerHour * dur) / 3600
 	minBytes := int64(150 << 20)
-	if CategoryKind(a.Categories) == "movie" {
+	if AiringCategory(a) == "movie" {
 		minBytes = 400 << 20
 	}
 	if estBytes < minBytes {
@@ -86,7 +86,7 @@ func ReleaseName(a channels.Airing) string {
 	if titleDots == "" {
 		titleDots = "ChannelsDVR"
 	}
-	if CategoryKind(a.Categories) == "movie" {
+	if AiringCategory(a) == "movie" {
 		if y := AiringYear(a); y > 0 {
 			return fmt.Sprintf("%s.%d.%s-ChannelsDVR", titleDots, y, est.ReleaseTag)
 		}

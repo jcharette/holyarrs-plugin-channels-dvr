@@ -171,7 +171,7 @@ func (h *Handler) handleAPI(ctx context.Context, rawQuery string) holyarrs.FeedA
 		if h.filter.Excluded(ar) {
 			continue
 		}
-		cat := match.CategoryKind(ar.Categories)
+		cat := match.AiringCategory(ar)
 		if cat != "movie" && cat != "show" {
 			continue
 		}

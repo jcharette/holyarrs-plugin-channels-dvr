@@ -1,6 +1,9 @@
 package channels
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Status is returned by GET /status.
 type Status struct {
@@ -15,11 +18,12 @@ type Status struct {
 
 // DVRInfo is returned by GET /dvr.
 type DVRInfo struct {
-	Enabled bool   `json:"enabled"`
-	Status  string `json:"status"`
-	Busy    bool   `json:"busy"`
-	Path    string `json:"path"`
-	Guide   struct {
+	Enabled  bool              `json:"enabled"`
+	Status   string            `json:"status"`
+	Busy     bool              `json:"busy"`
+	Activity map[string]string `json:"activity,omitempty"`
+	Path     string            `json:"path"`
+	Guide    struct {
 		NumLineups int   `json:"num_lineups"`
 		NumShows   int   `json:"num_shows"`
 		NumAirings int   `json:"num_airings"`
@@ -146,17 +150,34 @@ type showAiringsResponse struct {
 
 // DVRFile represents a recorded file from GET /dvr/files or /dvr/files/{id}.
 type DVRFile struct {
-	ID          string    `json:"ID"`
-	JobID       string    `json:"JobID,omitempty"`
-	RuleID      string    `json:"RuleID,omitempty"`
-	Path        string    `json:"Path"`
-	Completed   bool      `json:"Completed"`
-	Processed   bool      `json:"Processed"`
-	Corrupted   bool      `json:"Corrupted"`
-	Deleted     bool      `json:"Deleted"`
-	Duration    float64   `json:"Duration"`
-	CreatedAt   int64     `json:"CreatedAt"`
-	UpdatedAt   int64     `json:"UpdatedAt"`
-	Commercials []float64 `json:"Commercials,omitempty"`
-	Airing      Airing    `json:"Airing"`
+	ID                     string    `json:"ID"`
+	JobID                  string    `json:"JobID,omitempty"`
+	RuleID                 string    `json:"RuleID,omitempty"`
+	Path                   string    `json:"Path"`
+	Completed              bool      `json:"Completed"`
+	Processed              bool      `json:"Processed"`
+	Corrupted              bool      `json:"Corrupted"`
+	Deleted                bool      `json:"Deleted"`
+	Duration               float64   `json:"Duration"`
+	CreatedAt              int64     `json:"CreatedAt"`
+	UpdatedAt              int64     `json:"UpdatedAt"`
+	Commercials            []float64 `json:"Commercials,omitempty"`
+	CommercialDetectSource string    `json:"CommercialDetectSource,omitempty"`
+	Airing                 Airing    `json:"Airing"`
+}
+
+// FileProcessingActive reports whether Channels DVR currently has an active
+// post-recording or commercial-detection job (e.g. "4-avprocessor-0-file1" or
+// "4-comskip-detect-0-file1") running for fileID.
+func FileProcessingActive(activity map[string]string, fileID string) bool {
+	if fileID == "" || len(activity) == 0 {
+		return false
+	}
+	suffix := "-file" + fileID
+	for k := range activity {
+		if strings.HasSuffix(k, suffix) {
+			return true
+		}
+	}
+	return false
 }

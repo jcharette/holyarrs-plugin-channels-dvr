@@ -179,3 +179,64 @@ func TestMatchMovieColonSubtitleSameYearOnly(t *testing.T) {
 		t.Fatalf("unexpected match: %+v", res.Airings[0])
 	}
 }
+
+func TestAiringCategoryAndPhiloBadgeFallbacks(t *testing.T) {
+	cases := []struct {
+		name      string
+		airing    channels.Airing
+		wantCat   string
+		wantBadge string
+	}{
+		{
+			name: "fastchannels tv episode without categories",
+			airing: channels.Airing{
+				Source:        "xmltv:FastChannels",
+				Genres:        []string{"Comedy", "Philo"},
+				SeasonNumber:  23,
+				EpisodeNumber: 8,
+				EpisodeTitle:  "Turd Burglars",
+			},
+			wantCat:   "show",
+			wantBadge: "Philo",
+		},
+		{
+			name: "sports genre without categories",
+			airing: channels.Airing{
+				Source: "xmltv:Test",
+				Genres: []string{"Sports"},
+			},
+			wantCat:   "sports",
+			wantBadge: "Live TV",
+		},
+		{
+			name: "movie program id prefix",
+			airing: channels.Airing{
+				Source:    "tms",
+				Channel:   "6086",
+				ProgramID: "MV001234",
+			},
+			wantCat:   "movie",
+			wantBadge: "Live TV",
+		},
+		{
+			name: "episode program id prefix",
+			airing: channels.Airing{
+				Source:    "tms",
+				Channel:   "5.1",
+				ProgramID: "EP001234",
+			},
+			wantCat:   "show",
+			wantBadge: "OTA",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := AiringCategory(tc.airing); got != tc.wantCat {
+				t.Fatalf("AiringCategory() = %q, want %q", got, tc.wantCat)
+			}
+			if got := SourceBadge(tc.airing); got != tc.wantBadge {
+				t.Fatalf("SourceBadge() = %q, want %q", got, tc.wantBadge)
+			}
+		})
+	}
+}

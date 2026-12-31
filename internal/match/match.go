@@ -162,7 +162,7 @@ func MatchTitle(now time.Time, title LibraryTitle, jobs []channels.Job, rules []
 		if filter.Excluded(a) {
 			continue
 		}
-		cat := CategoryKind(a.Categories)
+		cat := AiringCategory(a)
 		if cat == "sports" {
 			continue
 		}

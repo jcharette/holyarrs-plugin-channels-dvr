@@ -76,12 +76,15 @@ func (m *Manager) SetNow(fn func() time.Time) {
 	}
 }
 
-// ComskipReady reports whether f has cleared the Comskip gate.
-func (m *Manager) ComskipReady(f channels.DVRFile, firstCompleted time.Time, now time.Time) bool {
+// ComskipReady reports whether f has cleared post-processing and the Comskip gate.
+func (m *Manager) ComskipReady(f channels.DVRFile, activity map[string]string, firstCompleted time.Time, now time.Time) bool {
+	if channels.FileProcessingActive(activity, f.ID) {
+		return false
+	}
 	if !m.cfg.WaitForComskip {
 		return true
 	}
-	if f.Processed || len(f.Commercials) > 0 {
+	if strings.TrimSpace(f.CommercialDetectSource) != "" || len(f.Commercials) > 0 {
 		return true
 	}
 	if firstCompleted.IsZero() {
@@ -117,14 +120,14 @@ func (m *Manager) Sync(ctx context.Context) {
 			rec.FirstCompletedAt = now
 		}
 
-		cat := match.CategoryKind(f.Airing.Categories)
+		cat := match.AiringCategory(f.Airing)
 		if cat == "sports" {
 			rec.Status = StatusSkippedSports
 			m.state.put(rec)
 			continue
 		}
 
-		if !m.ComskipReady(f, rec.FirstCompletedAt, now) {
+		if !m.ComskipReady(f, snap.DVR.Activity, rec.FirstCompletedAt, now) {
 			rec.Status = StatusWaitingComskip
 			rec.Error = ""
 			m.state.put(rec)
@@ -250,7 +253,7 @@ func (m *Manager) ManualTrigger(ctx context.Context, fileID string, titleID int6
 			slotID, _ = m.episodeSlot(ctx, matched.ID, season, episode)
 		}
 	} else {
-		cat := match.CategoryKind(target.Airing.Categories)
+		cat := match.AiringCategory(target.Airing)
 		matched, slotID, _, err = m.findLibraryMatch(ctx, *target, cat)
 		if err != nil {
 			return Record{}, err
@@ -307,7 +310,7 @@ func (m *Manager) List() []RecordingView {
 		if f.Deleted {
 			continue
 		}
-		cat := match.CategoryKind(f.Airing.Categories)
+		cat := match.AiringCategory(f.Airing)
 		rec, ok := m.state.get(f.ID)
 		status := StatusWaitingComskip
 		if ok {

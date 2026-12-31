@@ -157,7 +157,6 @@ func (a *App) rpcDashboard(ctx context.Context, viewer *holyarrs.Viewer) dashboa
 		if name == "" {
 			name = j.Name
 		}
-		cats := j.Airing.Categories
 		jobs = append(jobs, dashboardJob{
 			ID:           j.ID,
 			Name:         name,
@@ -167,7 +166,7 @@ func (a *App) rpcDashboard(ctx context.Context, viewer *holyarrs.Viewer) dashboa
 			Time:         j.Time,
 			Duration:     j.Duration,
 			RuleID:       j.RuleID,
-			Category:     match.CategoryKind(cats),
+			Category:     match.AiringCategory(j.Airing),
 			SourceBadge:  match.SourceBadge(j.Airing),
 			Skipped:      j.Skipped,
 			Failed:       j.Failed,
@@ -282,7 +281,7 @@ func (a *App) rpcSearch(ctx context.Context, encQuery string) searchResponse {
 				SeasonNumber:  ar.SeasonNumber,
 				EpisodeNumber: ar.EpisodeNumber,
 				ReleaseYear:   match.AiringYear(ar),
-				Category:      match.CategoryKind(ar.Categories),
+				Category:      match.AiringCategory(ar),
 				Confidence:    "high",
 				Scheduled:     scheduled[ar.Channel+"|"+strconv.FormatInt(ar.Time, 10)],
 				QualityLabel:  match.EstimateQuality(ar).Label,

@@ -275,10 +275,21 @@ func (h *Handler) reconcile(t Tracked, snap channels.Snapshot) DownloadJob {
 			base.Detail = "recording"
 			return base
 		}
-		comskipDone := !h.cfg.WaitForComskip || matchedFile.Processed || len(matchedFile.Commercials) > 0
-		if !comskipDone && matchedFile.UpdatedAt > 0 &&
-			nowSec-matchedFile.UpdatedAt >= int64(h.cfg.ComskipTimeoutMin)*60 {
-			comskipDone = true
+		var comskipDone bool
+		if channels.FileProcessingActive(snap.DVR.Activity, matchedFile.ID) {
+			comskipDone = false
+		} else {
+			comskipDone = !h.cfg.WaitForComskip ||
+				strings.TrimSpace(matchedFile.CommercialDetectSource) != "" ||
+				len(matchedFile.Commercials) > 0
+			updatedSec := matchedFile.UpdatedAt
+			if updatedSec > 1_000_000_000_000 {
+				updatedSec /= 1000
+			}
+			if !comskipDone && updatedSec > 0 &&
+				nowSec-updatedSec >= int64(h.cfg.ComskipTimeoutMin)*60 {
+				comskipDone = true
+			}
 		}
 		if !comskipDone {
 			base.State = "downloading"

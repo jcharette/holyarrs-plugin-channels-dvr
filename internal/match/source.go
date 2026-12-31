@@ -71,6 +71,8 @@ func SourceBadge(a channels.Airing) string {
 			return "Paramount+"
 		case hasGenreOrRaw(a, rawLower, "fox one"):
 			return "FOX"
+		case hasGenreOrRaw(a, rawLower, "philo"):
+			return "Philo"
 		default:
 			return "FAST"
 		}
@@ -82,6 +84,35 @@ func SourceBadge(a channels.Airing) string {
 	default:
 		return "Live TV"
 	}
+}
+
+// AiringCategory classifies an airing using Categories first, then falls back
+// to Genres, episode metadata, and Gracenote/TMS ProgramID prefixes when XMLTV
+// sources omit Categories.
+func AiringCategory(a channels.Airing) string {
+	if cat := CategoryKind(a.Categories); cat != "other" {
+		return cat
+	}
+	for _, g := range a.Genres {
+		lg := strings.ToLower(strings.TrimSpace(g))
+		switch {
+		case strings.Contains(lg, "sport"):
+			return "sports"
+		case lg == "movie" || lg == "feature film" || lg == "film":
+			return "movie"
+		}
+	}
+	if a.SeasonNumber > 0 || a.EpisodeNumber > 0 || strings.TrimSpace(a.EpisodeTitle) != "" {
+		return "show"
+	}
+	pid := strings.ToUpper(strings.TrimSpace(a.ProgramID))
+	switch {
+	case strings.HasPrefix(pid, "MV"):
+		return "movie"
+	case strings.HasPrefix(pid, "EP") || strings.HasPrefix(pid, "SH"):
+		return "show"
+	}
+	return "other"
 }
 
 // CategoryKind classifies a Channels DVR Categories slice.

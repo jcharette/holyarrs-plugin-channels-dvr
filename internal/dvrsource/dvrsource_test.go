@@ -99,6 +99,7 @@ func TestDownloaderLifecycleQueuedToFinished(t *testing.T) {
 	}
 
 	var files []channels.DVRFile
+	var activity map[string]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/dvr/jobs/new":
@@ -106,7 +107,7 @@ func TestDownloaderLifecycleQueuedToFinished(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/status":
 			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
 		case r.Method == http.MethodGet && r.URL.Path == "/dvr":
-			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running", Activity: activity})
 		case r.Method == http.MethodGet && r.URL.Path == "/dvr/lineups":
 			_ = json.NewEncoder(w).Encode(channels.Lineups{})
 		case r.Method == http.MethodGet && r.URL.Path == "/dvr/jobs":
@@ -151,13 +152,38 @@ func TestDownloaderLifecycleQueuedToFinished(t *testing.T) {
 		t.Fatalf("expected queued, got %+v err=%s", j, errMsg)
 	}
 
+	// Processed=true alone (without CommercialDetectSource/Commercials) stays waiting.
+	files = []channels.DVRFile{{ID: "f1", JobID: "job1", Path: recRel, Completed: true, Processed: true, UpdatedAt: now.UnixMilli()}}
+	cache.Refresh(context.Background())
+	j, errMsg = h.HandleDownloaderOp(context.Background(), "get", getRaw)
+	if errMsg != "" || j.(DownloadJob).State != "downloading" || j.(DownloadJob).Detail != "comskip processing" {
+		t.Fatalf("expected downloading/comskip processing, got %+v err=%s", j, errMsg)
+	}
+
+	// Active avprocessor/comskip job blocks finishing even after CommercialDetectSource appears.
+	files[0].CommercialDetectSource = "enhancedv2"
+	activity = map[string]string{"4-avprocessor-0-filef1": "Video processing"}
+	cache.Refresh(context.Background())
+	j, errMsg = h.HandleDownloaderOp(context.Background(), "get", getRaw)
+	if errMsg != "" || j.(DownloadJob).State != "downloading" {
+		t.Fatalf("expected downloading while activity active, got %+v err=%s", j, errMsg)
+	}
+
 	// Recording done + Comskip done -> finished with ContentPath.
-	files = []channels.DVRFile{{ID: "f1", JobID: "job1", Path: recRel, Completed: true, Processed: true}}
+	activity = nil
 	cache.Refresh(context.Background())
 	j, errMsg = h.HandleDownloaderOp(context.Background(), "get", getRaw)
 	dj := j.(DownloadJob)
 	if errMsg != "" || dj.State != "finished" || dj.ContentPath == "" || dj.Size != 8 {
 		t.Fatalf("expected finished, got %+v err=%s", dj, errMsg)
+	}
+
+	// Millisecond UpdatedAt timeout releases stuck file when Comskip never ran.
+	files = []channels.DVRFile{{ID: "f1", JobID: "job1", Path: recRel, Completed: true, Processed: true, UpdatedAt: now.Add(-35 * time.Minute).UnixMilli()}}
+	cache.Refresh(context.Background())
+	j, errMsg = h.HandleDownloaderOp(context.Background(), "get", getRaw)
+	if errMsg != "" || j.(DownloadJob).State != "finished" {
+		t.Fatalf("expected ms UpdatedAt timeout to finish, got %+v err=%s", j, errMsg)
 	}
 
 	// Removing after recording refuses file deletion.

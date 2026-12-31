@@ -45,27 +45,30 @@ func TestAutoImportComskipGateAndExistingGuard(t *testing.T) {
 	}
 
 	var imported []holyarrs.ManualImportItem
+	activity := map[string]string{}
 	dvrFiles := []channels.DVRFile{
 		{
 			ID:        "f-new",
 			Path:      "Movies/NewMovie.mpg",
 			Completed: true,
-			Processed: false, // waiting for Comskip initially
+			Processed: true, // Channels DVR sets Processed=true before Comskip finishes
 			Airing:    channels.Airing{Title: "New Movie (2024)", ReleaseYear: 2024, Categories: []string{"Movie"}},
 		},
 		{
-			ID:        "f-owned",
-			Path:      "Movies/OwnedMovie.mpg",
-			Completed: true,
-			Processed: true,
-			Airing:    channels.Airing{Title: "Owned Movie (2020)", ReleaseYear: 2020, Categories: []string{"Movie"}},
+			ID:                     "f-owned",
+			Path:                   "Movies/OwnedMovie.mpg",
+			Completed:              true,
+			Processed:              true,
+			CommercialDetectSource: "enhancedv2",
+			Airing:                 channels.Airing{Title: "Owned Movie (2020)", ReleaseYear: 2020, Categories: []string{"Movie"}},
 		},
 		{
-			ID:        "f-sport",
-			Path:      "TV/SportsGame.mpg",
-			Completed: true,
-			Processed: true,
-			Airing:    channels.Airing{Title: "Boston Celtics", Categories: []string{"Sports", "Sports event"}},
+			ID:                     "f-sport",
+			Path:                   "TV/SportsGame.mpg",
+			Completed:              true,
+			Processed:              true,
+			CommercialDetectSource: "enhancedv2",
+			Airing:                 channels.Airing{Title: "Boston Celtics", Categories: []string{"Sports", "Sports event"}},
 		},
 	}
 
@@ -74,7 +77,7 @@ func TestAutoImportComskipGateAndExistingGuard(t *testing.T) {
 		case "/status":
 			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
 		case "/dvr":
-			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running", Activity: activity})
 		case "/dvr/lineups":
 			_ = json.NewEncoder(w).Encode(channels.Lineups{})
 		case "/dvr/jobs":
@@ -152,8 +155,17 @@ func TestAutoImportComskipGateAndExistingGuard(t *testing.T) {
 		t.Fatalf("f-sport status = %q, want skipped_sports", r.Status)
 	}
 
-	// Mark Comskip complete and sync again: f-new imports with mode=copy, replace=false.
-	dvrFiles[0].Processed = true
+	// Active Comskip/avprocessor job still blocks import even if CommercialDetectSource is set.
+	dvrFiles[0].CommercialDetectSource = "enhancedv2"
+	activity = map[string]string{"4-comskip-detect-0-filef-new": "Detecting commercials"}
+	cache.Refresh(context.Background())
+	m.Sync(context.Background())
+	if len(imported) != 0 {
+		t.Fatalf("expected 0 imports while Comskip activity is active, got %d", len(imported))
+	}
+
+	// Clear activity and sync again: f-new imports with mode=copy, replace=false.
+	activity = map[string]string{}
 	cache.Refresh(context.Background())
 	m.Sync(context.Background())
 	if len(imported) != 1 || imported[0].Mode != "copy" || imported[0].Replace || imported[0].SlotID != 101 {
