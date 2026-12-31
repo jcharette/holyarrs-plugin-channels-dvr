@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Record via Channels DVR</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body data-page="record">
+  <main class="shell">
+    <header class="head">
+      <div class="head-left">
+        <h1 id="title-heading">Record via Channels DVR</h1>
+        <p id="title-sub" class="muted">Checking upcoming airings...</p>
+      </div>
+      <div class="head-actions">
+        <button type="button" id="open-dvr" class="btn">Open Channels DVR</button>
+      </div>
+    </header>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <div id="record-root"></div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,162 @@
+package channels
+
+import "encoding/json"
+
+// Status is returned by GET /status.
+type Status struct {
+	Name         string          `json:"name"`
+	Version      string          `json:"version"`
+	OS           string          `json:"os"`
+	Arch         string          `json:"arch"`
+	Booted       bool            `json:"booted"`
+	Subscription string          `json:"subscription"`
+	Features     map[string]bool `json:"features"`
+}
+
+// DVRInfo is returned by GET /dvr.
+type DVRInfo struct {
+	Enabled bool   `json:"enabled"`
+	Status  string `json:"status"`
+	Busy    bool   `json:"busy"`
+	Path    string `json:"path"`
+	Guide   struct {
+		NumLineups int   `json:"num_lineups"`
+		NumShows   int   `json:"num_shows"`
+		NumAirings int   `json:"num_airings"`
+		UpdatedAt  int64 `json:"updated_at"`
+	} `json:"guide"`
+	Stats struct {
+		Groups int `json:"groups"`
+		Files  int `json:"files"`
+		Jobs   int `json:"jobs"`
+		Rules  int `json:"rules"`
+	} `json:"stats"`
+}
+
+// Lineups maps lineup/device ID (e.g. "10C06D6C", "M3U-Tunarr") to EPG source name.
+type Lineups map[string]string
+
+// GuideGroup is one entry returned by GET /dvr/guide/search/groups.
+type GuideGroup struct {
+	ID         string   `json:"ID"`
+	Name       string   `json:"Name"`
+	SeriesID   string   `json:"SeriesID"`
+	Image      string   `json:"Image"`
+	Categories []string `json:"Categories"`
+}
+
+// Airing represents one broadcast airing from guide search, show airings, or a job.
+type Airing struct {
+	Source        string          `json:"Source"`
+	Channel       string          `json:"Channel"`
+	Channels      []string        `json:"Channels,omitempty"`
+	OriginalDate  string          `json:"OriginalDate,omitempty"`
+	Time          int64           `json:"Time"`
+	Duration      int64           `json:"Duration"`
+	Title         string          `json:"Title"`
+	EventTitle    string          `json:"EventTitle,omitempty"`
+	EpisodeTitle  string          `json:"EpisodeTitle,omitempty"`
+	Summary       string          `json:"Summary,omitempty"`
+	FullSummary   string          `json:"FullSummary,omitempty"`
+	Image         string          `json:"Image,omitempty"`
+	Categories    []string        `json:"Categories,omitempty"`
+	Genres        []string        `json:"Genres,omitempty"`
+	Tags          []string        `json:"Tags,omitempty"`
+	SeriesID      string          `json:"SeriesID,omitempty"`
+	ProgramID     string          `json:"ProgramID,omitempty"`
+	SeasonNumber  int             `json:"SeasonNumber,omitempty"`
+	EpisodeNumber int             `json:"EpisodeNumber,omitempty"`
+	ReleaseYear   int             `json:"ReleaseYear,omitempty"`
+	ContentRating string          `json:"ContentRating,omitempty"`
+	TeamIDs       []string        `json:"TeamIDs,omitempty"`
+	SearchScore   float64         `json:"SearchScore,omitempty"`
+	Raw           json.RawMessage `json:"Raw,omitempty"`
+}
+
+// Job is a scheduled recording from GET /dvr/jobs.
+type Job struct {
+	ID           string   `json:"ID"`
+	Name         string   `json:"Name"`
+	Time         int64    `json:"Time"`
+	Duration     int64    `json:"Duration"`
+	Channels     []string `json:"Channels"`
+	Channel      string   `json:"Channel"`
+	RuleID       string   `json:"RuleID"`
+	FileID       string   `json:"FileID"`
+	Skipped      bool     `json:"Skipped"`
+	Failed       bool     `json:"Failed"`
+	Dead         bool     `json:"Dead"`
+	Error        string   `json:"Error"`
+	PaddingStart int64    `json:"PaddingStart,omitempty"`
+	PaddingEnd   int64    `json:"PaddingEnd,omitempty"`
+	UpdatedAt    int64    `json:"UpdatedAt,omitempty"`
+	Airing       Airing   `json:"Airing"`
+}
+
+// Rule is a Channels DVR pass/rule from GET /dvr/rules.
+type Rule struct {
+	ID           string            `json:"ID"`
+	Name         string            `json:"Name"`
+	Image        string            `json:"Image,omitempty"`
+	EQ           map[string]string `json:"EQ,omitempty"`
+	IN           map[string]any    `json:"IN,omitempty"`
+	NE           map[string]string `json:"NE,omitempty"`
+	NI           map[string]any    `json:"NI,omitempty"`
+	NumJobs      int               `json:"NumJobs"`
+	KeepNum      int               `json:"KeepNum"`
+	KeepOnly     string            `json:"KeepOnly"`
+	PaddingStart int64             `json:"PaddingStart"`
+	PaddingEnd   int64             `json:"PaddingEnd"`
+	Paused       bool              `json:"Paused"`
+	Priority     int               `json:"Priority"`
+	Duplicates   bool              `json:"Duplicates"`
+	Rerecord     bool              `json:"Rerecord"`
+	Limit        int               `json:"Limit"`
+	UpdatedAt    int64             `json:"UpdatedAt,omitempty"`
+}
+
+// NewJobRequest is the payload for POST /dvr/jobs/new.
+type NewJobRequest struct {
+	Name         string   `json:"Name"`
+	Time         int64    `json:"Time"`
+	Duration     int64    `json:"Duration"`
+	Channels     []string `json:"Channels"`
+	PaddingStart int64    `json:"PaddingStart,omitempty"`
+	PaddingEnd   int64    `json:"PaddingEnd,omitempty"`
+	Airing       Airing   `json:"Airing"`
+}
+
+// NewRuleRequest is the payload for POST /dvr/rules/new.
+type NewRuleRequest struct {
+	Name         string              `json:"Name"`
+	Image        string              `json:"Image,omitempty"`
+	EQ           map[string]string   `json:"EQ,omitempty"`
+	IN           map[string][]string `json:"IN,omitempty"`
+	PaddingStart int64               `json:"PaddingStart"`
+	PaddingEnd   int64               `json:"PaddingEnd"`
+	Priority     int                 `json:"Priority"`
+	KeepNum      int                 `json:"KeepNum"`
+	KeepOnly     string              `json:"KeepOnly"`
+	Duplicates   bool                `json:"Duplicates"`
+}
+
+type showAiringsResponse struct {
+	Airings []Airing `json:"airings"`
+}
+
+// DVRFile represents a recorded file from GET /dvr/files or /dvr/files/{id}.
+type DVRFile struct {
+	ID          string    `json:"ID"`
+	JobID       string    `json:"JobID,omitempty"`
+	RuleID      string    `json:"RuleID,omitempty"`
+	Path        string    `json:"Path"`
+	Completed   bool      `json:"Completed"`
+	Processed   bool      `json:"Processed"`
+	Corrupted   bool      `json:"Corrupted"`
+	Deleted     bool      `json:"Deleted"`
+	Duration    float64   `json:"Duration"`
+	CreatedAt   int64     `json:"CreatedAt"`
+	UpdatedAt   int64     `json:"UpdatedAt"`
+	Commercials []float64 `json:"Commercials,omitempty"`
+	Airing      Airing    `json:"Airing"`
+}

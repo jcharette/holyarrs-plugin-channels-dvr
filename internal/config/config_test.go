@@ -1,0 +1,80 @@
+package config
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestLoadDefaults(t *testing.T) {
+	env := map[string]string{
+		"HOLYARRS_PLUGIN_TARGET": "http://127.0.0.1:6262/",
+		"HOLYARRS_PLUGIN_TOKEN":  "hap_test",
+	}
+	cfg, err := Load(func(k string) string { return env[k] }, true)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.ChannelsURL != DefaultChannelsURL {
+		t.Fatalf("ChannelsURL = %q, want %q", cfg.ChannelsURL, DefaultChannelsURL)
+	}
+	if cfg.HolyArrsTarget != "http://127.0.0.1:6262" {
+		t.Fatalf("HolyArrsTarget = %q", cfg.HolyArrsTarget)
+	}
+	if !slices.Equal(cfg.ExcludeSources, []string{"M3U-Tunarr", "VIRTUAL", "tunarr", "virtual"}) {
+		t.Fatalf("ExcludeSources = %v", cfg.ExcludeSources)
+	}
+	if cfg.PaddingStartSec != DefaultPaddingStartSec || cfg.PaddingEndSec != DefaultPaddingEndSec {
+		t.Fatalf("padding = (%d, %d)", cfg.PaddingStartSec, cfg.PaddingEndSec)
+	}
+	if cfg.AutoImportEnabled || !cfg.WaitForComskip || cfg.ComskipTimeoutMin != DefaultComskipTimeoutMin || cfg.DVRWindowHours != DefaultDVRWindowHours {
+		t.Fatalf("unexpected slice2 defaults: %+v", cfg)
+	}
+}
+
+func TestLoadSlice2Settings(t *testing.T) {
+	env := map[string]string{
+		"HOLYARRS_PLUGIN_FOLDER_DVR":                  "/data/pool/DVR",
+		"HOLYARRS_PLUGIN_SETTING_AUTO_IMPORT_ENABLED": "true",
+		"HOLYARRS_PLUGIN_SETTING_WAIT_FOR_COMSKIP":    "false",
+		"HOLYARRS_PLUGIN_SETTING_COMSKIP_TIMEOUT_MIN": "500",
+		"HOLYARRS_PLUGIN_SETTING_DVR_WINDOW_HOURS":    "0",
+	}
+	cfg, err := Load(func(k string) string { return env[k] }, false)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.DVRFolder != "/data/pool/DVR" || !cfg.AutoImportEnabled || cfg.WaitForComskip {
+		t.Fatalf("unexpected slice2 values: %+v", cfg)
+	}
+	if cfg.ComskipTimeoutMin != 240 || cfg.DVRWindowHours != 1 {
+		t.Fatalf("clamping failed: timeout=%d window=%d", cfg.ComskipTimeoutMin, cfg.DVRWindowHours)
+	}
+}
+
+func TestLoadClampsAndValidates(t *testing.T) {
+	env := map[string]string{
+		"HOLYARRS_PLUGIN_SETTING_CHANNELS_URL":      "http://dvr.local:8089/",
+		"HOLYARRS_PLUGIN_SETTING_PADDING_START_SEC": "-10",
+		"HOLYARRS_PLUGIN_SETTING_PADDING_END_SEC":   "99999",
+		"HOLYARRS_PLUGIN_SETTING_EXCLUDE_SOURCES":   " a , , b ",
+	}
+	cfg, err := Load(func(k string) string { return env[k] }, false)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.ChannelsURL != "http://dvr.local:8089" {
+		t.Fatalf("ChannelsURL = %q", cfg.ChannelsURL)
+	}
+	if cfg.PaddingStartSec != 0 || cfg.PaddingEndSec != MaxPaddingSec {
+		t.Fatalf("padding = (%d, %d), want (0, %d)", cfg.PaddingStartSec, cfg.PaddingEndSec, MaxPaddingSec)
+	}
+	if !slices.Equal(cfg.ExcludeSources, []string{"a", "b"}) {
+		t.Fatalf("ExcludeSources = %v", cfg.ExcludeSources)
+	}
+
+	for _, bad := range []string{"ftp://host:8089", "http://user:pass@host:8089", "not-a-url"} {
+		if _, err := ValidateBaseURL(bad); err == nil {
+			t.Errorf("ValidateBaseURL(%q) expected error", bad)
+		}
+	}
+}

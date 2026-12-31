@@ -1,0 +1,91 @@
+{
+  "id": "channels-dvr",
+  "name": "Channels DVR",
+  "version": "0.2.0",
+  "author": "jc",
+  "description": "View Channels DVR schedules, see Airing Soon badges on library titles, auto-import finished recordings, and expose upcoming airings to HolyArrs Quality Rules.",
+  "support_url": "https://github.com/HolyArrs/HolyArrs-Plugins",
+  "min_app_version": "1.4.25",
+  "download_types": [
+    "channels-dvr"
+  ],
+  "access": {
+    "hosts": [],
+    "folders": [
+      {
+        "name": "dvr",
+        "mode": "read",
+        "why": "Read finished Channels DVR recordings so HolyArrs can hardlink or copy them into your Library.",
+        "required": false
+      }
+    ],
+    "actions": [
+      "library.read",
+      "pages.add",
+      "pages.title-section",
+      "pages.home-widget",
+      "requests.users.read",
+      "files.import.change",
+      "sources.releases",
+      "sources.downloader"
+    ]
+  },
+  "settings": [
+    {
+      "key": "channels_url",
+      "label": "Channels DVR URL",
+      "type": "text",
+      "default": "http://channels-dvr:8089",
+      "help": "Base URL of your Channels DVR server. Also add its host:port under Also allow your own server."
+    },
+    {
+      "key": "exclude_sources",
+      "label": "Excluded lineups or sources",
+      "type": "text",
+      "default": "M3U-Tunarr,VIRTUAL,tunarr,virtual",
+      "help": "Comma-separated lineup or source names hidden from Airing Soon and guide search."
+    },
+    {
+      "key": "padding_start_sec",
+      "label": "Start padding (seconds)",
+      "type": "number",
+      "default": "60",
+      "help": "Extra seconds recorded before a scheduled airing starts."
+    },
+    {
+      "key": "padding_end_sec",
+      "label": "End padding (seconds)",
+      "type": "number",
+      "default": "180",
+      "help": "Extra seconds recorded after a scheduled airing ends."
+    },
+    {
+      "key": "auto_import_enabled",
+      "label": "Auto-import finished recordings",
+      "type": "toggle",
+      "default": "false",
+      "help": "Automatically hardlink or copy finished Movie and TV recordings into matching missing Library slots after Comskip."
+    },
+    {
+      "key": "wait_for_comskip",
+      "label": "Wait for Comskip before importing",
+      "type": "toggle",
+      "default": "true",
+      "help": "Wait until Channels DVR finishes commercial detection before importing."
+    },
+    {
+      "key": "comskip_timeout_min",
+      "label": "Comskip fallback timeout (minutes)",
+      "type": "number",
+      "default": "30",
+      "help": "Import anyway after this many minutes if Comskip has not run."
+    },
+    {
+      "key": "dvr_window_hours",
+      "label": "Indexer lookahead window (hours)",
+      "type": "number",
+      "default": "168",
+      "help": "How far ahead upcoming airings are offered to HolyArrs Quality Rules."
+    }
+  ]
+}

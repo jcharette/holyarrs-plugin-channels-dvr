@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Channels DVR</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body data-page="dvr">
+  <main class="shell">
+    <header class="head">
+      <div class="head-left">
+        <h1>Channels DVR</h1>
+        <p id="status-line" class="muted">Connecting...</p>
+      </div>
+      <div id="stats-row" class="stats"></div>
+    </header>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <nav class="tabs" role="tablist" aria-label="Channels DVR sections">
+      <button type="button" class="tab active" data-tab="schedule" role="tab" aria-selected="true">Schedule</button>
+      <button type="button" class="tab" data-tab="passes" role="tab" aria-selected="false">Passes</button>
+      <button type="button" class="tab" data-tab="recordings" role="tab" aria-selected="false">Recordings</button>
+      <button type="button" class="tab" data-tab="search" role="tab" aria-selected="false">Search Guide</button>
+    </nav>
+
+    <section id="panel-schedule" class="panel" role="tabpanel"></section>
+    <section id="panel-passes" class="panel hidden" role="tabpanel"></section>
+    <section id="panel-recordings" class="panel hidden" role="tabpanel"></section>
+    <section id="panel-search" class="panel hidden" role="tabpanel">
+      <form id="search-form" class="search-bar">
+        <input id="search-input" type="search" placeholder="Search movies, shows, or live sports..." autocomplete="off">
+        <button type="submit" class="btn primary">Search</button>
+      </form>
+      <div id="search-results"></div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

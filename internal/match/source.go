@@ -1,0 +1,139 @@
+package match
+
+import (
+	"slices"
+	"strings"
+
+	"holyarrs-plugin-channels-dvr/internal/channels"
+)
+
+// SourceFilter decides whether a Channels DVR airing comes from an excluded
+// lineup or source (such as M3U-Tunarr or VIRTUAL by default).
+type SourceFilter struct {
+	tokens []string
+}
+
+// NewSourceFilter compiles exclude tokens for case-insensitive matching.
+func NewSourceFilter(exclude []string) *SourceFilter {
+	tokens := make([]string, 0, len(exclude))
+	for _, e := range exclude {
+		if t := strings.ToLower(strings.TrimSpace(e)); t != "" && !slices.Contains(tokens, t) {
+			tokens = append(tokens, t)
+		}
+	}
+	return &SourceFilter{tokens: tokens}
+}
+
+// Excluded reports whether a matches any configured exclusion token.
+func (f *SourceFilter) Excluded(a channels.Airing) bool {
+	if f == nil || len(f.tokens) == 0 {
+		return false
+	}
+	src := strings.ToLower(a.Source)
+	xmltvHeader := strings.ToLower(extractXMLTVHeader(a.Raw))
+	for _, tok := range f.tokens {
+		if strings.Contains(src, tok) {
+			return true
+		}
+		if xmltvHeader != "" && strings.Contains(xmltvHeader, tok) {
+			return true
+		}
+		for _, g := range a.Genres {
+			if strings.EqualFold(strings.TrimSpace(g), tok) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SourceBadge returns a short display label for an airing's source.
+func SourceBadge(a channels.Airing) string {
+	src := strings.ToLower(a.Source)
+	rawLower := strings.ToLower(string(a.Raw))
+
+	switch {
+	case strings.Contains(src, "tunarr") || strings.Contains(rawLower, "tunarr"):
+		return "Tunarr"
+	case strings.Contains(src, "virtual"):
+		return "Virtual"
+	case strings.Contains(src, "tve"):
+		return "TVE"
+	case strings.Contains(src, "adbtuner") || strings.Contains(rawLower, "adbtuner"):
+		return "ADBTuner"
+	case strings.Contains(src, "fastchannels") || strings.Contains(rawLower, "fastchannels"):
+		switch {
+		case hasGenreOrRaw(a, rawLower, "pluto"):
+			return "Pluto"
+		case hasGenreOrRaw(a, rawLower, "samsung"):
+			return "Samsung"
+		case hasGenreOrRaw(a, rawLower, "paramount"):
+			return "Paramount+"
+		case hasGenreOrRaw(a, rawLower, "fox one"):
+			return "FOX"
+		default:
+			return "FAST"
+		}
+	case src == "tms" || src == "":
+		if isOTAChannel(a.Channel) {
+			return "OTA"
+		}
+		return "Live TV"
+	default:
+		return "Live TV"
+	}
+}
+
+// CategoryKind classifies a Channels DVR Categories slice.
+func CategoryKind(categories []string) string {
+	hasMovie := false
+	hasShow := false
+	for _, c := range categories {
+		lc := strings.ToLower(strings.TrimSpace(c))
+		switch {
+		case strings.Contains(lc, "sport"):
+			return "sports"
+		case lc == "movie" || lc == "feature film" || lc == "film":
+			hasMovie = true
+		case lc == "episode" || lc == "series" || lc == "tv show" || lc == "miniseries":
+			hasShow = true
+		}
+	}
+	if hasMovie {
+		return "movie"
+	}
+	if hasShow {
+		return "show"
+	}
+	return "other"
+}
+
+func extractXMLTVHeader(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	s := string(raw)
+	// Keep only the <tv ...> and <channel ...> portion so show descriptions
+	// mentioning words like "virtual" never cause false exclusions.
+	idx := strings.Index(s, "<programme")
+	if idx > 0 {
+		return s[:idx]
+	}
+	if len(s) > 400 {
+		return s[:400]
+	}
+	return s
+}
+
+func hasGenreOrRaw(a channels.Airing, rawLower, needle string) bool {
+	for _, g := range a.Genres {
+		if strings.Contains(strings.ToLower(g), needle) {
+			return true
+		}
+	}
+	return strings.Contains(rawLower, needle)
+}
+
+func isOTAChannel(ch string) bool {
+	return strings.Contains(ch, ".")
+}
