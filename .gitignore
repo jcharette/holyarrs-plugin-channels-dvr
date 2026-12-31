@@ -1,4 +1,6 @@
 /plugin
+/dist/
+.impeccable/
 *.test
 *.out
 .DS_Store

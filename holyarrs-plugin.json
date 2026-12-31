@@ -1,10 +1,27 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "0.3.2",
-  "author": "jc",
-  "description": "View Channels DVR schedules, see Airing Soon badges on library titles, auto-import finished recordings, and expose upcoming airings to HolyArrs Quality Rules.",
-  "support_url": "https://github.com/HolyArrs/HolyArrs-Plugins",
+  "version": "1.0.0",
+  "author": "jcharette",
+  "developers": [
+    "jcharette"
+  ],
+  "licence": "MIT",
+  "category": "Sources",
+  "repo": "https://github.com/jcharette/holyarrs-plugin-channels-dvr",
+  "support_url": "https://github.com/jcharette/holyarrs-plugin-channels-dvr/issues",
+  "support_email": "jon.charette@gmail.com",
+  "icon_file": "icon.svg",
+  "description": "Connect Channels DVR to HolyArrs for Airing Soon badges, guide search, post-Comskip auto-import, request fulfillment, and Quality Rules.",
+  "long_description": "Connects HolyArrs to a Channels DVR server as a single zero-dependency Go plugin, treating Live TV and DVR broadcasts as a first-class input source alongside Torrents and Usenet. Includes a Live TV sidebar page (Schedule, Passes, Recordings, Opportunities, Requests, Search Guide), a Home widget, Title page Airing Soon badges, a whole-library scanner for missing titles and quality upgrades, guarded request fulfillment, post-Comskip non-destructive auto-import, EDL and FFmpeg chapter export, optional post-import webhook notifications, movie watch-status sync, guarded Trash cleanup, and native channels-dvr Indexer and Downloader support for HolyArrs Quality Rules.",
+  "how_it_works": [
+    "Install the plugin and add your Channels DVR host:port under Also allow your own server.",
+    "Set Channels DVR URL and an optional Display timezone in plugin settings, then start the plugin.",
+    "Use Live TV in the sidebar to browse schedules, search the guide, and record from title pages.",
+    "Optionally grant the read-only dvr folder and enable auto-import to copy finished recordings after Comskip.",
+    "Optionally add a channels-dvr Indexer and Downloader to expose upcoming airings to Quality Rules."
+  ],
+  "whats_new": "First public 1.0.0 release with Live TV dashboard, whole-library scanner, request fulfillment, post-Comskip auto-import, Comskip EDL/FFMeta export, watch-status sync, guarded cleanup, optional Display timezone setting, and native Quality Rules support.",
   "min_app_version": "1.4.25",
   "download_types": [
     "channels-dvr"
@@ -178,7 +195,14 @@
       "label": "Post-import commercial webhook URL",
       "type": "text",
       "default": "",
-      "help": "Optional HTTP(S) URL called with JSON paths, commercial timestamps, EDL, and FFmpeg chapter metadata after a recording is imported. Add its host:port under Also allow your own server."
+      "help": "Optional HTTP(S) URL called with JSON paths, commercials, EDL, and FFmpeg chapters after import. Add its host:port under Also allow your own server."
+    },
+    {
+      "key": "timezone",
+      "label": "Display timezone",
+      "type": "text",
+      "default": "",
+      "help": "Optional IANA timezone (e.g. America/New_York) for Home and Title card times when the server container runs in UTC."
     }
   ]
 }

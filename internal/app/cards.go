@@ -90,13 +90,12 @@ func BuildHomeWidget(now time.Time, snap channels.Snapshot, reqAiringCount int) 
 		}
 		sub := t.Format("Mon 3:04 PM")
 		if ch != "" {
-			sub += " on Ch " + ch
+			sub += " · Ch " + ch
 		}
 		card.Rows = append(card.Rows, holyarrs.CardRow{
-			Value: clipRunes(t.Format("3:04 PM"), 12),
-			Text:  cleanCardText(name, 200),
-			Sub:   cleanCardText(sub, 200),
-			Link:  dvrPageLink,
+			Text: cleanCardText(name, 200),
+			Sub:  cleanCardText(sub, 200),
+			Link: dvrPageLink,
 		})
 	}
 	return card
@@ -131,15 +130,14 @@ func BuildTitleCard(now time.Time, res match.MatchResult) *holyarrs.Card {
 		if ch == "" && len(j.Channels) > 0 {
 			ch = j.Channels[0]
 		}
-		sub := "Scheduled " + t.Format("Mon Jan 2, 3:04 PM")
+		sub := "REC · Scheduled " + t.Format("Mon Jan 2, 3:04 PM")
 		if ch != "" {
-			sub += " on Ch " + ch
+			sub += " · Ch " + ch
 		}
 		rows = append(rows, holyarrs.CardRow{
-			Value: "REC",
-			Text:  cleanCardText(text, 200),
-			Sub:   cleanCardText(sub, 200),
-			Link:  link,
+			Text: cleanCardText(text, 200),
+			Sub:  cleanCardText(sub, 200),
+			Link: link,
 		})
 	}
 
@@ -156,19 +154,20 @@ func BuildTitleCard(now time.Time, res match.MatchResult) *holyarrs.Card {
 		if a.EpisodeTitle != "" {
 			text = a.EpisodeTitle
 		}
-		sub := fmt.Sprintf("%s on Ch %s (%s)", t.Format("Mon Jan 2, 3:04 PM"), a.Channel, a.SourceBadge)
-		if a.Confidence == "ambiguous" && a.Reason != "" {
-			sub += " - check match"
-		}
-		val := "AIRING"
+		tag := "AIRING"
 		if a.Confidence == "ambiguous" {
-			val = "MAYBE"
+			tag = "MAYBE"
+		}
+		sub := fmt.Sprintf("%s · %s · Ch %s (%s)", tag, t.Format("Mon Jan 2, 3:04 PM"), a.Channel, a.SourceBadge)
+		if a.Confidence == "ambiguous" && a.Reason != "" {
+			sub += " · Check match"
+		} else {
+			sub += " · Click to record"
 		}
 		rows = append(rows, holyarrs.CardRow{
-			Value: val,
-			Text:  cleanCardText(text, 200),
-			Sub:   cleanCardText(sub, 200),
-			Link:  link,
+			Text: cleanCardText(text, 200),
+			Sub:  cleanCardText(sub, 200),
+			Link: link,
 		})
 		airingShown++
 	}

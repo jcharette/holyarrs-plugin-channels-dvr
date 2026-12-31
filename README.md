@@ -33,11 +33,11 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
 
 ## Installation & Setup
 
-1. Build a static Linux binary:
+1. Download the prebuilt `1.0.0` archive for your platform (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases), or build from source:
    ```bash
-   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o plugin ./cmd/channels-dvr
+   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o plugin .
    ```
-2. Copy `holyarrs-plugin.json` and `plugin` (real files, not symlinks) into `<holyarrs-config>/plugins/_dev/channels-dvr/`.
+2. Copy `holyarrs-plugin.json`, `icon.svg`, and `plugin` (real files, not symlinks) into `<holyarrs-config>/plugins/_dev/channels-dvr/`.
 3. In HolyArrs, enable **Developer mode** under **Add-ons → Add → Build with code**, then install and approve **Channels DVR**.
 4. Add your Channels DVR `host:port` (hostname, not IP) under **Also allow your own server** and set **Channels DVR URL** in plugin settings.
 5. *(Optional — Auto-Import)* Grant the read-only `dvr` folder (your Channels DVR recordings mount inside the container), add that same path under HolyArrs **Settings → Import Folders** (`extra_folders`), and enable **Auto-import finished recordings**.
@@ -74,6 +74,7 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
 | `auto_cleanup_mode` | select | `off` | `off`, `imported`, or `imported_and_watched` (moves to DVR Trash only). |
 | `auto_cleanup_after_days` | number | `7` | Retention days (`1–365`) before automatic cleanup moves a recording to Trash. |
 | `post_import_webhook_url` | text | `""` | Optional HTTP(S) webhook notified with paths, commercial timestamps, `.edl`, and `;FFMETADATA1` after import. |
+| `timezone` | text | `""` | Optional IANA timezone (e.g. `America/New_York`) for Home and Title card times when running in UTC. |
 
 ## Development & Verification
 
@@ -86,3 +87,7 @@ go test -race -count=1 ./...
 gitleaks detect --no-banner
 ./plugin -probe -query "Arrival"
 ```
+
+## License
+
+[MIT](LICENSE)

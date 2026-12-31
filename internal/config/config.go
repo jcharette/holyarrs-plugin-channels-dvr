@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
+	_ "time/tzdata"
 )
 
 const (
@@ -60,6 +62,7 @@ type Config struct {
 	AutoCleanupMode         string
 	AutoCleanupAfterDays    int
 	PostImportWebhookURL    string
+	Timezone                string
 }
 
 // Load reads environment variables provided by the HolyArrs Plugin Engine.
@@ -206,6 +209,12 @@ func Load(getenv func(string) string, requireHolyArrs bool) (Config, error) {
 		}
 		cfg.PostImportWebhookURL = cleanHook
 	}
+	if v := strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_TIMEZONE")); v != "" {
+		if _, err := time.LoadLocation(v); err != nil {
+			return Config{}, fmt.Errorf("timezone: %w", err)
+		}
+		cfg.Timezone = v
+	}
 
 	if requireHolyArrs {
 		if cfg.HolyArrsTarget == "" {
@@ -221,6 +230,16 @@ func Load(getenv func(string) string, requireHolyArrs bool) (Config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// Location returns the configured IANA timezone, or time.Local when unset.
+func (c Config) Location() *time.Location {
+	if c.Timezone != "" {
+		if loc, err := time.LoadLocation(c.Timezone); err == nil {
+			return loc
+		}
+	}
+	return time.Local
 }
 
 // ValidateBaseURL accepts only plain http/https URLs with a host and no userinfo.

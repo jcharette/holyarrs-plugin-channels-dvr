@@ -194,3 +194,19 @@ func TestLoadClampsAndValidates(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadTimezone(t *testing.T) {
+	env := map[string]string{"HOLYARRS_PLUGIN_SETTING_TIMEZONE": "America/New_York"}
+	cfg, err := Load(func(k string) string { return env[k] }, false)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Timezone != "America/New_York" || cfg.Location().String() != "America/New_York" {
+		t.Fatalf("unexpected timezone: %q (%v)", cfg.Timezone, cfg.Location())
+	}
+
+	env["HOLYARRS_PLUGIN_SETTING_TIMEZONE"] = "Mars/Olympus_Mons"
+	if _, err := Load(func(k string) string { return env[k] }, false); err == nil {
+		t.Fatal("expected error for invalid timezone")
+	}
+}

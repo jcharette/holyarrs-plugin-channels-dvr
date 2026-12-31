@@ -178,7 +178,7 @@ func TestAppHooksPermissionsAndActions(t *testing.T) {
 		t.Fatalf("matchLibraryTitle(42): %v", err)
 	}
 	card42 := BuildTitleCard(now, res42)
-	if card42 == nil || len(card42.Rows) != 1 || card42.Rows[0].Value != "AIRING" {
+	if card42 == nil || len(card42.Rows) != 1 || card42.Rows[0].Value != "" || !strings.HasPrefix(card42.Rows[0].Sub, "AIRING · ") {
 		t.Fatalf("unexpected card42: %+v", card42)
 	}
 	assertValidCard(t, *card42)

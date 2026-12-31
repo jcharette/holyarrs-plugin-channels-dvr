@@ -65,6 +65,7 @@ func New(cfg config.Config, log *slog.Logger) *App {
 	sc := scanner.NewManager(cfg, dvr, cache, ha, filter, log)
 	rw := reqwatch.NewManager(cfg, dvr, cache, ha, filter, log)
 	imp.SetUpgradeCheck(sc.IsUpgradeJob)
+	loc := cfg.Location()
 	return &App{
 		cfg:       cfg,
 		dvr:       dvr,
@@ -77,7 +78,7 @@ func New(cfg config.Config, log *slog.Logger) *App {
 		source:    dvrsource.NewHandler(cfg, dvr, cache, filter),
 		nonces:    newNonceStore(),
 		log:       log,
-		now:       time.Now,
+		now:       func() time.Time { return time.Now().In(loc) },
 		runCtx:    context.Background(),
 		refreshCh: make(chan struct{}, 1),
 		reqCh:     make(chan struct{}, 1),
