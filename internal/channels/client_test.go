@@ -140,6 +140,15 @@ func TestClientFileWatchAndDelete(t *testing.T) {
 	if err := c.MarkFileWatched(ctx, "a/b"); err == nil {
 		t.Fatal("expected error for invalid file id")
 	}
+	if err := c.RedetectCommercials(ctx, "42"); err != nil {
+		t.Fatalf("RedetectCommercials error: %v", err)
+	}
+	if calls[len(calls)-1] != "POST /dvr/files/42/comskip" {
+		t.Fatalf("last call = %q, want POST /dvr/files/42/comskip", calls[len(calls)-1])
+	}
+	if err := c.RedetectCommercials(ctx, "../evil"); err == nil {
+		t.Fatal("expected error for invalid file id")
+	}
 }
 
 func TestSearchTitleAiringsUsesGroupsAndCachesRefs(t *testing.T) {

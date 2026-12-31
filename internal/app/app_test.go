@@ -415,4 +415,12 @@ func TestRPCRecordingsCleanupAndPermissions(t *testing.T) {
 	if !strings.Contains(string(ans.Body), "owner permission required") {
 		t.Fatalf("expected owner rejection for mark_watched_dvr, got %s", string(ans.Body))
 	}
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+memberNonce+"/redetect_comskip/"+p+"/cb4.js", member)
+	if !strings.Contains(string(ans.Body), "owner permission required") {
+		t.Fatalf("expected owner rejection for redetect_comskip, got %s", string(ans.Body))
+	}
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+memberNonce+"/send_import_webhook/"+p+"/cb5.js", member)
+	if !strings.Contains(string(ans.Body), "owner permission required") {
+		t.Fatalf("expected owner rejection for send_import_webhook, got %s", string(ans.Body))
+	}
 }

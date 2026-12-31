@@ -59,6 +59,7 @@ type Config struct {
 	SyncWatchedToDVR        bool
 	AutoCleanupMode         string
 	AutoCleanupAfterDays    int
+	PostImportWebhookURL    string
 }
 
 // Load reads environment variables provided by the HolyArrs Plugin Engine.
@@ -197,6 +198,13 @@ func Load(getenv func(string) string, requireHolyArrs bool) (Config, error) {
 			return Config{}, fmt.Errorf("auto_cleanup_after_days: %w", err)
 		}
 		cfg.AutoCleanupAfterDays = n
+	}
+	if v := strings.TrimSpace(getenv("HOLYARRS_PLUGIN_SETTING_POST_IMPORT_WEBHOOK_URL")); v != "" {
+		cleanHook, err := ValidateBaseURL(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("post_import_webhook_url: %w", err)
+		}
+		cfg.PostImportWebhookURL = cleanHook
 	}
 
 	if requireHolyArrs {

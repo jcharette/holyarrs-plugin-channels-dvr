@@ -613,6 +613,31 @@ func (a *App) rpcAction(ctx context.Context, nonce, action, encBody string, view
 		}
 		return actionResponse{OK: true, Action: action, ID: in.FileID, Message: msg}
 
+	case "redetect_comskip":
+		var in struct {
+			FileID string `json:"file_id"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.FileID == "" {
+			return actionResponse{OK: false, Action: action, Error: "file_id is required"}
+		}
+		if err := a.importer.RedetectCommercials(actCtx, in.FileID); err != nil {
+			return actionResponse{OK: false, Action: action, Error: err.Error()}
+		}
+		a.cache.Refresh(actCtx)
+		return actionResponse{OK: true, Action: action, ID: in.FileID, Message: "Queued commercial detection"}
+
+	case "send_import_webhook":
+		var in struct {
+			FileID string `json:"file_id"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.FileID == "" {
+			return actionResponse{OK: false, Action: action, Error: "file_id is required"}
+		}
+		if err := a.importer.SendWebhook(actCtx, in.FileID); err != nil {
+			return actionResponse{OK: false, Action: action, Error: err.Error()}
+		}
+		return actionResponse{OK: true, Action: action, ID: in.FileID, Message: "Sent post-import webhook"}
+
 	default:
 		return actionResponse{OK: false, Action: action, Error: fmt.Sprintf("unknown action %q", action)}
 	}
@@ -627,6 +652,7 @@ type recordingsResponse struct {
 	AutoCleanupAfterDays int                      `json:"auto_cleanup_after_days"`
 	SyncWatchedToDVR     bool                     `json:"sync_watched_to_dvr"`
 	WatchHistoryEnabled  bool                     `json:"watch_history_enabled"`
+	WebhookConfigured    bool                     `json:"webhook_configured"`
 	Recordings           []importer.RecordingView `json:"recordings"`
 }
 
@@ -641,6 +667,7 @@ func (a *App) rpcRecordings(viewer *holyarrs.Viewer) recordingsResponse {
 		AutoCleanupAfterDays: days,
 		SyncWatchedToDVR:     syncWatched,
 		WatchHistoryEnabled:  watchOn,
+		WebhookConfigured:    a.importer.WebhookConfigured(),
 		Recordings:           a.importer.List(),
 	}
 }

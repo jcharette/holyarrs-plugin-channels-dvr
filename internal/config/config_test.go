@@ -73,6 +73,27 @@ func TestLoadCleanupAndWatchSettings(t *testing.T) {
 	}
 }
 
+func TestLoadPostImportWebhookURL(t *testing.T) {
+	env := map[string]string{}
+	cfg, err := Load(func(k string) string { return env[k] }, false)
+	if err != nil || cfg.PostImportWebhookURL != "" {
+		t.Fatalf("expected empty default webhook, got %q err=%v", cfg.PostImportWebhookURL, err)
+	}
+
+	env["HOLYARRS_PLUGIN_SETTING_POST_IMPORT_WEBHOOK_URL"] = "http://hooks.local:9000/comskip/"
+	cfg, err = Load(func(k string) string { return env[k] }, false)
+	if err != nil || cfg.PostImportWebhookURL != "http://hooks.local:9000/comskip" {
+		t.Fatalf("expected clean webhook URL, got %q err=%v", cfg.PostImportWebhookURL, err)
+	}
+
+	for _, bad := range []string{"ftp://hooks.local/cb", "http://user:pass@hooks.local/cb"} {
+		env["HOLYARRS_PLUGIN_SETTING_POST_IMPORT_WEBHOOK_URL"] = bad
+		if _, err := Load(func(k string) string { return env[k] }, false); err == nil {
+			t.Fatalf("expected error for invalid webhook URL %q", bad)
+		}
+	}
+}
+
 func TestLoadRequestSettings(t *testing.T) {
 	for _, mode := range []string{AutoRecordReqOff, AutoRecordReqOnApprove, AutoRecordReqFallback} {
 		env := map[string]string{

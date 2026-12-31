@@ -395,6 +395,48 @@
 
     let recFilter = 'all';
     let lastRecData = null;
+    const recComskipOpen = new Set();
+
+    function fmtHMS(sec) {
+      const s = Math.max(0, Math.round(sec || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const r = s % 60;
+      if (h > 0) return h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0');
+      return m + ':' + String(r).padStart(2, '0');
+    }
+
+    function fmtDurShort(sec) {
+      const s = Math.max(0, Math.round(sec || 0));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      if (m > 0 && r > 0) return m + 'm ' + r + 's';
+      if (m > 0) return m + 'm';
+      return r + 's';
+    }
+
+    function copyText(text, label) {
+      const fallback = function () {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+        ta.remove();
+        toast(ok ? 'Copied ' + label : 'Copy blocked by browser', ok ? 'ok' : 'error');
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          toast('Copied ' + label, 'ok');
+        }).catch(fallback);
+      } else {
+        fallback();
+      }
+    }
 
     function renderRecordings(data) {
       lastRecData = data;
@@ -417,6 +459,7 @@
       const cleanLabel = cleanMode === 'off' ? 'off' : cleanMode.replace(/_/g, ' ') + ' (' + (data.auto_cleanup_after_days || 7) + 'd)';
       meta.appendChild(makeBadge('Auto-cleanup: ' + cleanLabel, cleanMode !== 'off' ? 'info' : ''));
       meta.appendChild(makeBadge('Watch sync: ' + (data.sync_watched_to_dvr ? 'on' : 'off'), data.sync_watched_to_dvr ? 'info' : ''));
+      if (data.webhook_configured) meta.appendChild(makeBadge('Webhook: on', 'info'));
       summary.appendChild(meta);
       recordingsPanel.appendChild(summary);
 
@@ -470,7 +513,12 @@
         if (rec.cleanup_eligible) badges.appendChild(makeBadge('Cleanup ready', 'warn'));
         if (rec.quality_label) badges.appendChild(makeTag(rec.quality_label));
         if (rec.source_badge) badges.appendChild(makeTag(rec.source_badge));
-        if (rec.processed || rec.comskip_count > 0) badges.appendChild(makeBadge('Comskip ' + rec.comskip_count, 'good'));
+        const hasSegs = rec.commercials && rec.commercials.length > 0;
+        if (hasSegs) {
+          badges.appendChild(makeBadge('Comskip ' + rec.commercials.length + ' breaks (' + fmtDurShort(rec.commercial_total_sec) + ')', 'good'));
+        } else if (rec.processed || rec.commercial_detect_source) {
+          badges.appendChild(makeBadge('Comskip 0 breaks', 'good'));
+        }
         tl.appendChild(badges);
         main.appendChild(tl);
         const sub = [];
@@ -569,6 +617,41 @@
           });
           actions.appendChild(watchBtn);
 
+          if (hasSegs) {
+            const comBtn = el('button', 'btn', recComskipOpen.has(rec.file_id) ? 'Hide Commercials' : 'Commercials');
+            comBtn.type = 'button';
+            comBtn.addEventListener('click', function () {
+              if (recComskipOpen.has(rec.file_id)) recComskipOpen.delete(rec.file_id);
+              else recComskipOpen.add(rec.file_id);
+              if (lastRecData) renderRecordings(lastRecData);
+            });
+            actions.appendChild(comBtn);
+          }
+
+          const redetBtn = el('button', 'btn', 'Re-run Comskip');
+          redetBtn.type = 'button';
+          redetBtn.addEventListener('click', function () {
+            redetBtn.disabled = true;
+            act('redetect_comskip', { file_id: rec.file_id }).then(function (r) {
+              if (r.ok) { toast(r.message || 'Queued commercial detection', 'ok'); loadRecordings(); }
+              else toast(r.error || 'Could not start Comskip', 'error');
+            }).finally(function () { redetBtn.disabled = false; });
+          });
+          actions.appendChild(redetBtn);
+
+          if (data.webhook_configured && rec.status === 'imported') {
+            const hookBtn = el('button', 'btn', 'Send Webhook');
+            hookBtn.type = 'button';
+            hookBtn.addEventListener('click', function () {
+              hookBtn.disabled = true;
+              act('send_import_webhook', { file_id: rec.file_id }).then(function (r) {
+                if (r.ok) toast(r.message || 'Sent webhook', 'ok');
+                else toast(r.error || 'Webhook failed', 'error');
+              }).finally(function () { hookBtn.disabled = false; });
+            });
+            actions.appendChild(hookBtn);
+          }
+
           actions.appendChild(confirmButton('Remove from DVR', 'Confirm trash', 'danger', function () {
             return act('delete_recording', { file_id: rec.file_id }).then(function (r) {
               if (r.ok) { toast(r.message || 'Moved to trash', 'ok'); loadRecordings(); }
@@ -579,6 +662,38 @@
           row.appendChild(actions);
         }
         card.appendChild(row);
+        if (hasSegs && recComskipOpen.has(rec.file_id)) {
+          const drawer = el('div', 'comskip-drawer');
+          const dHead = el('div', 'row-sub', rec.commercials.length + ' commercial breaks · ' + fmtDurShort(rec.commercial_total_sec) + ' total' + (rec.commercial_detect_source ? ' · source: ' + rec.commercial_detect_source : ''));
+          drawer.appendChild(dHead);
+          const list = el('div', 'comskip-list');
+          rec.commercials.forEach(function (seg, idx) {
+            list.appendChild(makeTag('#' + (idx + 1) + ' ' + fmtHMS(seg.start) + '–' + fmtHMS(seg.end) + ' (' + fmtDurShort(seg.end - seg.start) + ')'));
+          });
+          drawer.appendChild(list);
+
+          const btnRow = el('div', 'actions');
+          const pre = el('pre', 'code-box', rec.edl || '');
+          const edlTab = el('button', 'btn', 'Preview .edl');
+          edlTab.type = 'button';
+          edlTab.addEventListener('click', function () { pre.textContent = rec.edl || ''; });
+          const ffTab = el('button', 'btn', 'Preview .ffmeta');
+          ffTab.type = 'button';
+          ffTab.addEventListener('click', function () { pre.textContent = rec.ffmeta || ''; });
+          const copyEdl = el('button', 'btn primary', 'Copy .edl');
+          copyEdl.type = 'button';
+          copyEdl.addEventListener('click', function () { copyText(rec.edl || '', '.edl'); });
+          const copyFF = el('button', 'btn', 'Copy .ffmeta');
+          copyFF.type = 'button';
+          copyFF.addEventListener('click', function () { copyText(rec.ffmeta || '', '.ffmeta'); });
+          btnRow.appendChild(edlTab);
+          btnRow.appendChild(ffTab);
+          btnRow.appendChild(copyEdl);
+          btnRow.appendChild(copyFF);
+          drawer.appendChild(btnRow);
+          drawer.appendChild(pre);
+          card.appendChild(drawer);
+        }
       });
       recordingsPanel.appendChild(card);
     }

@@ -18,34 +18,40 @@ import (
 
 // RecordingView combines a Channels DVR file with its current import status.
 type RecordingView struct {
-	FileID              string `json:"file_id"`
-	Title               string `json:"title"`
-	EpisodeTitle        string `json:"episode_title,omitempty"`
-	Category            string `json:"category"`
-	Season              int    `json:"season,omitempty"`
-	Episode             int    `json:"episode,omitempty"`
-	Channel             string `json:"channel"`
-	SourceBadge         string `json:"source_badge"`
-	Path                string `json:"path"`
-	CreatedAt           int64  `json:"created_at"`
-	Completed           bool   `json:"completed"`
-	Processed           bool   `json:"processed"`
-	ComskipCount        int    `json:"comskip_count"`
-	Status              string `json:"status"`
-	MatchTitleID        int64  `json:"match_title_id,omitempty"`
-	MatchName           string `json:"match_name,omitempty"`
-	MatchKind           string `json:"match_kind,omitempty"`
-	Target              string `json:"target,omitempty"`
-	Error               string `json:"error,omitempty"`
-	HasLocalFile        bool   `json:"has_local_file"`
-	QualityLabel        string `json:"quality_label,omitempty"`
-	FolderGranted       bool   `json:"folder_granted"`
-	WatchedDVR          bool   `json:"watched_dvr,omitempty"`
-	WatchedLibrary      bool   `json:"watched_library,omitempty"`
-	WatchedLibraryExact bool   `json:"watched_library_exact,omitempty"`
-	Favorited           bool   `json:"favorited,omitempty"`
-	ImportedAt          int64  `json:"imported_at,omitempty"`
-	CleanupEligible     bool   `json:"cleanup_eligible,omitempty"`
+	FileID                 string              `json:"file_id"`
+	Title                  string              `json:"title"`
+	EpisodeTitle           string              `json:"episode_title,omitempty"`
+	Category               string              `json:"category"`
+	Season                 int                 `json:"season,omitempty"`
+	Episode                int                 `json:"episode,omitempty"`
+	Channel                string              `json:"channel"`
+	SourceBadge            string              `json:"source_badge"`
+	Path                   string              `json:"path"`
+	CreatedAt              int64               `json:"created_at"`
+	Completed              bool                `json:"completed"`
+	Processed              bool                `json:"processed"`
+	ComskipCount           int                 `json:"comskip_count"`
+	Status                 string              `json:"status"`
+	MatchTitleID           int64               `json:"match_title_id,omitempty"`
+	MatchName              string              `json:"match_name,omitempty"`
+	MatchKind              string              `json:"match_kind,omitempty"`
+	Target                 string              `json:"target,omitempty"`
+	Error                  string              `json:"error,omitempty"`
+	HasLocalFile           bool                `json:"has_local_file"`
+	QualityLabel           string              `json:"quality_label,omitempty"`
+	FolderGranted          bool                `json:"folder_granted"`
+	WatchedDVR             bool                `json:"watched_dvr,omitempty"`
+	WatchedLibrary         bool                `json:"watched_library,omitempty"`
+	WatchedLibraryExact    bool                `json:"watched_library_exact,omitempty"`
+	Favorited              bool                `json:"favorited,omitempty"`
+	ImportedAt             int64               `json:"imported_at,omitempty"`
+	CleanupEligible        bool                `json:"cleanup_eligible,omitempty"`
+	Duration               float64             `json:"duration,omitempty"`
+	CommercialDetectSource string              `json:"commercial_detect_source,omitempty"`
+	Commercials            []CommercialSegment `json:"commercials,omitempty"`
+	CommercialTotalSec     float64             `json:"commercial_total_sec,omitempty"`
+	EDL                    string              `json:"edl,omitempty"`
+	FFMeta                 string              `json:"ffmeta,omitempty"`
 }
 
 // Manager coordinates post-Comskip non-destructive imports, watch sync, and guarded DVR cleanup.
@@ -236,6 +242,7 @@ func (m *Manager) Sync(ctx context.Context) {
 			rec.Target = res.Results[0].Target
 			rec.Error = ""
 			m.log.Info("auto-imported recording", "file_id", logSafe(f.ID), "title", logSafe(matched.Name), "target", logSafe(rec.Target))
+			m.firePostImportWebhook(ctx, f, rec, fullPath)
 		} else {
 			rec.Status = StatusFailed
 			if len(res.Results) > 0 && res.Results[0].Error != "" {
@@ -329,6 +336,7 @@ func (m *Manager) ManualTrigger(ctx context.Context, fileID string, titleID int6
 		rec.Target = resp.Results[0].Target
 		rec.Error = ""
 		m.state.put(rec)
+		m.firePostImportWebhook(ctx, *target, rec, fullPath)
 		return rec, nil
 	}
 	msg := "import did not place the file"
@@ -348,6 +356,86 @@ func (m *Manager) Dismiss(fileID string) {
 	rec.Status = StatusDismissed
 	rec.UpdatedAt = m.now()
 	m.state.put(rec)
+}
+
+// WebhookConfigured reports whether a post-import commercial webhook URL is set.
+func (m *Manager) WebhookConfigured() bool {
+	return m.cfg.PostImportWebhookURL != ""
+}
+
+// RedetectCommercials triggers Channels DVR commercial detection for fileID.
+func (m *Manager) RedetectCommercials(ctx context.Context, fileID string) error {
+	if strings.TrimSpace(fileID) == "" {
+		return errors.New("file_id is required")
+	}
+	if m.dvr == nil {
+		return errors.New("channels dvr client unavailable")
+	}
+	return m.dvr.RedetectCommercials(ctx, fileID)
+}
+
+// SendWebhook manually dispatches the post-import commercial webhook for fileID.
+func (m *Manager) SendWebhook(ctx context.Context, fileID string) error {
+	if m.cfg.PostImportWebhookURL == "" {
+		return errors.New("post_import_webhook_url is not configured")
+	}
+	if strings.TrimSpace(fileID) == "" {
+		return errors.New("file_id is required")
+	}
+	var target *channels.DVRFile
+	for _, f := range m.cache.Snapshot().Files {
+		if f.ID == fileID {
+			cp := f
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return errors.New("recording not found in Channels DVR")
+	}
+	rec, _ := m.state.get(fileID)
+	srcPath := target.Path
+	if m.cfg.DVRFolder != "" {
+		if full, _, err := SafeFilePath(m.cfg.DVRFolder, target.Path); err == nil {
+			srcPath = full
+		}
+	}
+	return sendWebhook(ctx, m.cfg.PostImportWebhookURL, buildWebhookPayload(*target, rec, srcPath))
+}
+
+func (m *Manager) firePostImportWebhook(ctx context.Context, f channels.DVRFile, rec Record, fullPath string) {
+	if m.cfg.PostImportWebhookURL == "" {
+		return
+	}
+	if err := sendWebhook(ctx, m.cfg.PostImportWebhookURL, buildWebhookPayload(f, rec, fullPath)); err != nil {
+		m.log.Warn("post-import webhook failed", "file_id", logSafe(f.ID), "err", logSafe(err.Error()))
+		return
+	}
+	m.log.Info("sent post-import webhook", "file_id", logSafe(f.ID), "title", logSafe(rec.TitleName))
+}
+
+func buildWebhookPayload(f channels.DVRFile, rec Record, sourcePath string) WebhookPayload {
+	segs := ParseCommercials(f.Commercials)
+	title := f.Airing.Title
+	if rec.TitleName != "" {
+		title = rec.TitleName
+	}
+	return WebhookPayload{
+		Event:                  "recording.imported",
+		FileID:                 f.ID,
+		Title:                  title,
+		TitleID:                rec.TitleID,
+		Kind:                   rec.TitleKind,
+		Season:                 f.Airing.SeasonNumber,
+		Episode:                f.Airing.EpisodeNumber,
+		SourcePath:             sourcePath,
+		TargetPath:             rec.Target,
+		DurationSec:            f.Duration,
+		CommercialDetectSource: f.CommercialDetectSource,
+		Commercials:            segs,
+		EDL:                    FormatEDL(segs),
+		FFMeta:                 FormatFFMeta(title, f.Duration, segs),
+	}
 }
 
 // CleanupMeta returns current cleanup/watch-sync configuration and HolyArrs watch-history state.
@@ -570,35 +658,42 @@ func (m *Manager) List() []RecordingView {
 			(m.cfg.AutoCleanupMode != config.AutoCleanupImportedAndWatched || f.Watched || watchedLibExact)
 
 		ch := f.Airing.Channel
+		segs := ParseCommercials(f.Commercials)
 		out = append(out, RecordingView{
-			FileID:              f.ID,
-			Title:               f.Airing.Title,
-			EpisodeTitle:        f.Airing.EpisodeTitle,
-			Category:            cat,
-			Season:              f.Airing.SeasonNumber,
-			Episode:             f.Airing.EpisodeNumber,
-			Channel:             ch,
-			SourceBadge:         match.SourceBadge(f.Airing),
-			Path:                f.Path,
-			CreatedAt:           f.CreatedAt,
-			Completed:           f.Completed,
-			Processed:           f.Processed,
-			ComskipCount:        len(f.Commercials),
-			Status:              status,
-			MatchTitleID:        rec.TitleID,
-			MatchName:           rec.TitleName,
-			MatchKind:           rec.TitleKind,
-			Target:              rec.Target,
-			Error:               rec.Error,
-			HasLocalFile:        localOK,
-			QualityLabel:        match.EstimateQuality(f.Airing).Label,
-			FolderGranted:       m.cfg.DVRFolder != "",
-			WatchedDVR:          f.Watched,
-			WatchedLibrary:      watchedLib,
-			WatchedLibraryExact: watchedLibExact,
-			Favorited:           f.Favorited,
-			ImportedAt:          impUnix,
-			CleanupEligible:     cleanupElig,
+			FileID:                 f.ID,
+			Title:                  f.Airing.Title,
+			EpisodeTitle:           f.Airing.EpisodeTitle,
+			Category:               cat,
+			Season:                 f.Airing.SeasonNumber,
+			Episode:                f.Airing.EpisodeNumber,
+			Channel:                ch,
+			SourceBadge:            match.SourceBadge(f.Airing),
+			Path:                   f.Path,
+			CreatedAt:              f.CreatedAt,
+			Completed:              f.Completed,
+			Processed:              f.Processed,
+			ComskipCount:           len(segs),
+			Status:                 status,
+			MatchTitleID:           rec.TitleID,
+			MatchName:              rec.TitleName,
+			MatchKind:              rec.TitleKind,
+			Target:                 rec.Target,
+			Error:                  rec.Error,
+			HasLocalFile:           localOK,
+			QualityLabel:           match.EstimateQuality(f.Airing).Label,
+			FolderGranted:          m.cfg.DVRFolder != "",
+			WatchedDVR:             f.Watched,
+			WatchedLibrary:         watchedLib,
+			WatchedLibraryExact:    watchedLibExact,
+			Favorited:              f.Favorited,
+			ImportedAt:             impUnix,
+			CleanupEligible:        cleanupElig,
+			Duration:               f.Duration,
+			CommercialDetectSource: f.CommercialDetectSource,
+			Commercials:            segs,
+			CommercialTotalSec:     TotalCommercialSec(segs),
+			EDL:                    FormatEDL(segs),
+			FFMeta:                 FormatFFMeta(f.Airing.Title, f.Duration, segs),
 		})
 	}
 	slices.SortFunc(out, func(a, b RecordingView) int {

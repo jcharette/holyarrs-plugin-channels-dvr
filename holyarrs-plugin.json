@@ -1,7 +1,7 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "author": "jc",
   "description": "View Channels DVR schedules, see Airing Soon badges on library titles, auto-import finished recordings, and expose upcoming airings to HolyArrs Quality Rules.",
   "support_url": "https://github.com/HolyArrs/HolyArrs-Plugins",
@@ -172,6 +172,13 @@
       "type": "number",
       "default": "7",
       "help": "Days to keep an imported recording in Channels DVR before automatic cleanup moves it to trash."
+    },
+    {
+      "key": "post_import_webhook_url",
+      "label": "Post-import commercial webhook URL",
+      "type": "text",
+      "default": "",
+      "help": "Optional HTTP(S) URL called with JSON paths, commercial timestamps, EDL, and FFmpeg chapter metadata after a recording is imported. Add its host:port under Also allow your own server."
     }
   ]
 }

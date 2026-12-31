@@ -388,6 +388,31 @@ func (c *Client) putEmpty(ctx context.Context, path string) error {
 	return nil
 }
 
+// RedetectCommercials asks Channels DVR to re-run commercial detection on fileID.
+func (c *Client) RedetectCommercials(ctx context.Context, fileID string) error {
+	if err := validatePathID(fileID); err != nil {
+		return fmt.Errorf("file id: %w", err)
+	}
+	return c.postEmpty(ctx, "/dvr/files/"+url.PathEscape(fileID)+"/comskip")
+}
+
+func (c *Client) postEmpty(ctx context.Context, path string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("channels dvr %s: HTTP %d", path, resp.StatusCode)
+	}
+	return nil
+}
+
 func (c *Client) doJSON(req *http.Request, limit int64, dst any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {

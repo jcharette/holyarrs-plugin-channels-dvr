@@ -392,3 +392,105 @@ func TestWatchSyncAndGuardedAutoCleanup(t *testing.T) {
 		t.Fatalf("DeleteFromDVR error: %v", err)
 	}
 }
+
+func TestPostImportWebhookAndRedetect(t *testing.T) {
+	dvrRoot := t.TempDir()
+	full := filepath.Join(dvrRoot, "M.mpg")
+	if err := os.WriteFile(full, []byte("vid"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var gotPayload WebhookPayload
+	webhookStatus := http.StatusOK
+	hookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&gotPayload)
+		w.WriteHeader(webhookStatus)
+	}))
+	defer hookSrv.Close()
+
+	var redetectPath string
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/dvr/files/f-hook/comskip":
+			redetectPath = r.URL.Path
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && r.URL.Path == "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr":
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/lineups":
+			_ = json.NewEncoder(w).Encode(channels.Lineups{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/jobs":
+			_ = json.NewEncoder(w).Encode([]channels.Job{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/rules":
+			_ = json.NewEncoder(w).Encode([]channels.Rule{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/files":
+			_ = json.NewEncoder(w).Encode([]channels.DVRFile{{
+				ID:                     "f-hook",
+				Path:                   "M.mpg",
+				Completed:              true,
+				Duration:               3600,
+				CommercialDetectSource: "enhancedv2",
+				Commercials:            []float64{600, 720},
+				Airing:                 channels.Airing{Title: "Hook Film", Categories: []string{"Movie"}},
+			}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer dvrSrv.Close()
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/50":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleSummary{ID: 50, Kind: "movie", Name: "Hook Film"})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/50/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{Versions: []holyarrs.CopyVersion{{ID: 1, IsMain: true, SlotID: 501}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/manual-import":
+			_ = json.NewEncoder(w).Encode(holyarrs.ManualImportResponse{
+				Placed:  1,
+				Results: []holyarrs.ManualImportResult{{Path: full, Outcome: "placed", Target: "Movies/Hook Film/Hook Film.mpg"}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer haSrv.Close()
+
+	cfg := config.Config{
+		HolyArrsTarget:       haSrv.URL,
+		HolyArrsToken:        "tok",
+		DVRFolder:            dvrRoot,
+		ChannelsURL:          dvrSrv.URL,
+		PostImportWebhookURL: hookSrv.URL,
+	}
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
+	cache.Refresh(context.Background())
+
+	m := NewManager(cfg, dvr, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	if !m.WebhookConfigured() {
+		t.Fatal("expected WebhookConfigured() == true")
+	}
+
+	// Webhook failure must NOT fail the import.
+	webhookStatus = http.StatusInternalServerError
+	rec, err := m.ManualTrigger(context.Background(), "f-hook", 50, 0, 0, false)
+	if err != nil || rec.Status != StatusImported {
+		t.Fatalf("import failed despite best-effort webhook: rec=%+v err=%v", rec, err)
+	}
+	if gotPayload.Event != "recording.imported" || len(gotPayload.Commercials) != 1 || gotPayload.EDL == "" || gotPayload.FFMeta == "" {
+		t.Fatalf("unexpected webhook payload: %+v", gotPayload)
+	}
+
+	// Manual webhook retry succeeds on 200.
+	webhookStatus = http.StatusOK
+	if err := m.SendWebhook(context.Background(), "f-hook"); err != nil {
+		t.Fatalf("SendWebhook error: %v", err)
+	}
+
+	// Re-detect commercial trigger hits the expected endpoint.
+	if err := m.RedetectCommercials(context.Background(), "f-hook"); err != nil || redetectPath != "/dvr/files/f-hook/comskip" {
+		t.Fatalf("RedetectCommercials: path=%q err=%v", redetectPath, err)
+	}
+}
