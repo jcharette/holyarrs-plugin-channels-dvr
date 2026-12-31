@@ -74,8 +74,22 @@ func New(cfg config.Config, log *slog.Logger) *App {
 // Run declares pages, primes the cache/widget, and serves hooks until ctx is canceled.
 func (a *App) Run(ctx context.Context) error {
 	a.runCtx = ctx
-	if err := a.declarePages(ctx); err != nil {
-		a.log.Warn("failed to declare pages on startup", "err", err)
+	// Retry briefly on startup because HolyArrs can answer 503 while booting plugin hooks.
+	for attempt, wait := range []time.Duration{0, time.Second, 2 * time.Second, 3 * time.Second, 5 * time.Second} {
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+		}
+		if err := a.declarePages(ctx); err == nil {
+			break
+		} else if attempt == 4 {
+			a.log.Warn("failed to declare pages on startup", "err", err)
+		}
 	}
 
 	snap := a.cache.Refresh(ctx)

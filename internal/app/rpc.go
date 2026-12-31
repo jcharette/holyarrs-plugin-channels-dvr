@@ -525,6 +525,18 @@ func (a *App) rpcAction(ctx context.Context, nonce, action, encBody string, view
 		a.scanner.DismissOpportunity(in.Key)
 		return actionResponse{OK: true, Action: action, ID: in.Key, Message: "Dismissed opportunity"}
 
+	case "dismiss_group":
+		var in struct {
+			TitleID int64  `json:"title_id"`
+			Kind    string `json:"kind"`
+			IsFAST  bool   `json:"is_fast"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.TitleID <= 0 {
+			return actionResponse{OK: false, Action: action, Error: "invalid title_id"}
+		}
+		n := a.scanner.DismissGroup(in.TitleID, in.Kind, in.IsFAST)
+		return actionResponse{OK: true, Action: action, Message: fmt.Sprintf("Dismissed %d items", n)}
+
 	default:
 		return actionResponse{OK: false, Action: action, Error: fmt.Sprintf("unknown action %q", action)}
 	}

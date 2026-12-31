@@ -74,13 +74,29 @@ func (s *stateStore) dismiss(key string, now time.Time) {
 	if key == "" {
 		return
 	}
+	s.dismissMany([]string{key}, now)
+}
+
+func (s *stateStore) dismissMany(keys []string, now time.Time) {
+	if len(keys) == 0 {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.data.Dismissed) >= maxDismissed {
-		evictOldestTime(s.data.Dismissed)
+	changed := false
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		if len(s.data.Dismissed) >= maxDismissed {
+			evictOldestTime(s.data.Dismissed)
+		}
+		s.data.Dismissed[key] = now
+		changed = true
 	}
-	s.data.Dismissed[key] = now
-	s.saveLocked()
+	if changed {
+		s.saveLocked()
+	}
 }
 
 func (s *stateStore) trackJob(j TrackedJob) {

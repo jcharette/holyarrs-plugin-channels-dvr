@@ -234,3 +234,28 @@ func TestScanFindsMissingAndUpgradesAndRanksSources(t *testing.T) {
 		t.Fatalf("expected cancelled auto job %q to dismiss key %q", firstJobID, firstKey)
 	}
 }
+
+func TestDismissGroupScopedByTier(t *testing.T) {
+	m := NewManager(config.Config{}, nil, nil, nil, nil, nil)
+	m.latest.Opportunities = []Opportunity{
+		{Key: "ep:10:S1E1", TitleID: 10, Kind: "missing", IsFAST: false},
+		{Key: "ep:10:S1E2", TitleID: 10, Kind: "missing", IsFAST: false},
+		{Key: "ep:10:S2E1", TitleID: 10, Kind: "missing", IsFAST: true},
+		{Key: "ep:10:S3E1", TitleID: 10, Kind: "upgrade", IsFAST: false},
+		{Key: "ep:20:S1E1", TitleID: 20, Kind: "missing", IsFAST: false},
+	}
+	n := m.DismissGroup(10, "missing", false)
+	if n != 2 {
+		t.Fatalf("DismissGroup() = %d, want 2", n)
+	}
+	snap := m.Snapshot()
+	if snap.MissingCount != 2 || snap.UpgradeCount != 1 {
+		t.Fatalf("counts missing=%d upgrade=%d, want 2 and 1", snap.MissingCount, snap.UpgradeCount)
+	}
+	if !m.state.isDismissed("ep:10:S1E1") || !m.state.isDismissed("ep:10:S1E2") {
+		t.Fatal("expected non-FAST missing episodes of title 10 to be dismissed")
+	}
+	if m.state.isDismissed("ep:10:S2E1") || m.state.isDismissed("ep:10:S3E1") || m.state.isDismissed("ep:20:S1E1") {
+		t.Fatal("DismissGroup touched unrelated tier or title")
+	}
+}

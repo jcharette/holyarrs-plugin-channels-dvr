@@ -328,4 +328,15 @@ func TestRPCOpportunitiesPermissionsAndDismiss(t *testing.T) {
 	if !strings.Contains(string(ans.Body), `"ok":true`) {
 		t.Fatalf("expected ok for dismiss_opportunity, got %s", string(ans.Body))
 	}
+
+	// Non-owner cannot dismiss a show group; owner can.
+	gp := base64.RawURLEncoding.EncodeToString([]byte(`{"title_id":10,"kind":"missing","is_fast":false}`))
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+memberNonce+"/dismiss_group/"+gp+"/cb4.js", member)
+	if !strings.Contains(string(ans.Body), "owner permission required") {
+		t.Fatalf("expected owner rejection for dismiss_group, got %s", string(ans.Body))
+	}
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+ownerNonce+"/dismiss_group/"+gp+"/cb5.js", owner)
+	if !strings.Contains(string(ans.Body), `"ok":true`) {
+		t.Fatalf("expected ok for dismiss_group, got %s", string(ans.Body))
+	}
 }

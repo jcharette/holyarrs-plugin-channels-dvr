@@ -103,6 +103,32 @@
     return el('span', 'badge' + (cls ? ' ' + cls : ''), text);
   }
 
+  function makeTag(text) {
+    return el('span', 'tag', text);
+  }
+
+  function makeChevron(isOpen) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'chev' + (isOpen ? ' open' : ''));
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M6 3.5L10.5 8 6 12.5');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.8');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function fmtEpCode(season, episode) {
+    return 'S' + String(season || 0).padStart(2, '0') + 'E' + String(episode || 0).padStart(2, '0');
+  }
+
   function confirmButton(label, confirmLabel, cls, onConfirm) {
     const btn = el('button', 'btn ' + (cls || ''), label);
     btn.type = 'button';
@@ -141,6 +167,9 @@
     let oppPollTimer = null;
     let oppFilter = { kind: 'all', media: 'all', source: 'all' };
     let lastOppData = null;
+    const expandedGroups = new Set();
+    let fastTierOpen = false;
+    const oppTabCount = document.getElementById('opp-tab-count');
 
     function stopOppPoll() {
       if (oppPollTimer) {
@@ -188,8 +217,8 @@
           const main = el('div', 'row-main');
           const titleLine = el('div', 'row-title', j.event_title || j.name);
           const badges = el('span', 'badges');
-          if (j.category && j.category !== 'other') badges.appendChild(makeBadge(j.category.toUpperCase()));
-          if (j.source_badge) badges.appendChild(makeBadge(j.source_badge));
+          if (j.category && j.category !== 'other') badges.appendChild(makeTag(j.category.toUpperCase()));
+          if (j.source_badge) badges.appendChild(makeTag(j.source_badge));
           if (j.skipped) badges.appendChild(makeBadge('SKIPPED', 'warn'));
           if (j.failed || j.dead) badges.appendChild(makeBadge('FAILED', 'rec'));
           titleLine.appendChild(badges);
@@ -230,7 +259,7 @@
         const main = el('div', 'row-main');
         const titleLine = el('div', 'row-title', r.name);
         const badges = el('span', 'badges');
-        badges.appendChild(makeBadge(r.num_jobs + ' jobs'));
+        badges.appendChild(makeTag(r.num_jobs + ' jobs'));
         if (r.paused) badges.appendChild(makeBadge('PAUSED', 'warn'));
         titleLine.appendChild(badges);
         main.appendChild(titleLine);
@@ -271,9 +300,9 @@
         const titleLine = el('div', 'row-title', a.event_title || a.title);
         const badges = el('span', 'badges');
         if (a.scheduled) badges.appendChild(makeBadge('REC', 'rec'));
-        if (a.category && a.category !== 'other') badges.appendChild(makeBadge(a.category.toUpperCase()));
-        if (a.quality_label) badges.appendChild(makeBadge(a.quality_label));
-        if (a.source_badge) badges.appendChild(makeBadge(a.source_badge));
+        if (a.category && a.category !== 'other') badges.appendChild(makeTag(a.category.toUpperCase()));
+        if (a.quality_label) badges.appendChild(makeTag(a.quality_label));
+        if (a.source_badge) badges.appendChild(makeTag(a.source_badge));
         titleLine.appendChild(badges);
         main.appendChild(titleLine);
 
@@ -352,8 +381,8 @@
         const badges = el('span', 'badges');
         const stMeta = statusLabels[rec.status] || [rec.status, ''];
         badges.appendChild(makeBadge(stMeta[0], stMeta[1]));
-        if (rec.quality_label) badges.appendChild(makeBadge(rec.quality_label));
-        if (rec.source_badge) badges.appendChild(makeBadge(rec.source_badge));
+        if (rec.quality_label) badges.appendChild(makeTag(rec.quality_label));
+        if (rec.source_badge) badges.appendChild(makeTag(rec.source_badge));
         if (rec.processed || rec.comskip_count > 0) badges.appendChild(makeBadge('Comskip ' + rec.comskip_count, 'good'));
         tl.appendChild(badges);
         main.appendChild(tl);
@@ -448,6 +477,7 @@
     function loadOpportunities() {
       rpc('opportunities').then(function (data) {
         lastOppData = data;
+        updateOppTabCount(data);
         renderOpportunities(data);
         stopOppPoll();
         if (data.running && !opportunitiesPanel.classList.contains('hidden')) {
@@ -456,6 +486,17 @@
       }).catch(function (err) {
         opportunitiesPanel.replaceChildren(el('div', 'empty', err.message));
       });
+    }
+
+    function updateOppTabCount(data) {
+      if (!oppTabCount) return;
+      const total = (data.missing_count || 0) + (data.upgrade_count || 0);
+      if (total > 0) {
+        oppTabCount.textContent = String(total);
+        oppTabCount.classList.remove('hidden');
+      } else {
+        oppTabCount.classList.add('hidden');
+      }
     }
 
     function renderFilterPills(groupKey, options) {
@@ -472,21 +513,263 @@
       return wrap;
     }
 
+    function groupByTitle(items) {
+      const map = new Map();
+      items.forEach(function (o) {
+        const gk = o.media_kind + ':' + o.title_id;
+        if (!map.has(gk)) {
+          map.set(gk, {
+            key: gk,
+            title_id: o.title_id,
+            title_name: o.title_name,
+            media_kind: o.media_kind,
+            year: o.year || 0,
+            kind: o.kind,
+            is_fast: !!o.is_fast,
+            items: []
+          });
+        }
+        map.get(gk).items.push(o);
+      });
+      const groups = Array.from(map.values());
+      groups.forEach(function (g) {
+        g.items.sort(function (a, b) {
+          if (a.season !== b.season) return (a.season || 0) - (b.season || 0);
+          if (a.episode !== b.episode) return (a.episode || 0) - (b.episode || 0);
+          return (a.time || 0) - (b.time || 0);
+        });
+        g.bestRes = g.items.reduce(function (m, x) { return Math.max(m, x.broadcast_res || 0); }, 0);
+        g.nextItem = g.items.find(function (x) { return !x.scheduled; }) || g.items[0];
+        g.earliestTime = g.items.reduce(function (m, x) { return Math.min(m, x.time || Infinity); }, Infinity);
+        g.scheduledCount = g.items.filter(function (x) { return !!x.scheduled; }).length;
+      });
+      groups.sort(function (a, b) {
+        if (a.media_kind !== b.media_kind) return a.media_kind === 'movie' ? -1 : 1;
+        if (a.earliestTime !== b.earliestTime) return a.earliestTime - b.earliestTime;
+        return a.title_name.localeCompare(b.title_name);
+      });
+      return groups;
+    }
+
+    function seasonSpanLabel(items) {
+      const seasons = [];
+      items.forEach(function (x) {
+        if (x.season > 0 && seasons.indexOf(x.season) < 0) seasons.push(x.season);
+      });
+      seasons.sort(function (a, b) { return a - b; });
+      if (seasons.length === 0) return '';
+      if (seasons.length === 1) return 'S' + String(seasons[0]).padStart(2, '0');
+      return 'S' + String(seasons[0]).padStart(2, '0') + '–S' + String(seasons[seasons.length - 1]).padStart(2, '0');
+    }
+
+    function recordOppAction(o, btn) {
+      btn.disabled = true;
+      return act('record_opportunity', {
+        ref: o.airing_ref,
+        key: o.key,
+        title_id: o.title_id,
+        slot_id: o.slot_id || 0,
+        season: o.season || 0,
+        episode: o.episode || 0,
+        is_upgrade: o.kind === 'upgrade'
+      }).then(function (r) {
+        if (r.ok) { toast(r.message || 'Scheduled recording', 'ok'); load(); loadOpportunities(); }
+        else toast(r.error || 'Could not schedule', 'error');
+      }).finally(function () { btn.disabled = false; });
+    }
+
+    function renderSingleOppRow(o, isOwner) {
+      const row = el('div', 'row');
+      const main = el('div', 'row-main');
+      let heading = o.title_name;
+      if (o.media_kind === 'movie' && o.year) heading += ' (' + o.year + ')';
+      else if (o.season || o.episode) heading += ' ' + fmtEpCode(o.season, o.episode);
+      const tl = el('div', 'row-title', heading);
+      const badges = el('span', 'badges');
+      badges.appendChild(makeBadge(o.kind === 'upgrade' ? 'Upgrade' : 'Missing', o.kind === 'upgrade' ? 'good' : 'warn'));
+      if (o.scheduled) badges.appendChild(makeBadge(o.auto_scheduled ? 'Auto Rec' : 'Rec', 'rec'));
+      if (o.kind === 'upgrade' && o.current_quality) badges.appendChild(makeTag(o.current_quality + ' → ' + o.broadcast_label));
+      else if (o.broadcast_label) badges.appendChild(makeTag(o.broadcast_label));
+      if (o.source_badge) badges.appendChild(makeTag(o.source_badge));
+      if (!o.high_confidence) badges.appendChild(makeBadge('Check year', 'warn'));
+      tl.appendChild(badges);
+      main.appendChild(tl);
+
+      const sub = [fmtDay(o.time) + ', ' + fmtTime(o.time, o.duration), 'Ch ' + o.channel];
+      if (o.episode_title) sub.push(o.episode_title);
+      main.appendChild(el('div', 'row-sub', sub.join(' · ')));
+      row.appendChild(main);
+
+      if (isOwner && !o.scheduled) {
+        const actions = el('div', 'actions');
+        const recBtn = el('button', 'btn primary', o.kind === 'upgrade' ? 'Record Upgrade' : 'Record');
+        recBtn.type = 'button';
+        recBtn.addEventListener('click', function () { recordOppAction(o, recBtn); });
+        actions.appendChild(recBtn);
+
+        const disBtn = el('button', 'btn', 'Dismiss');
+        disBtn.type = 'button';
+        disBtn.addEventListener('click', function () {
+          act('dismiss_opportunity', { key: o.key }).then(function () { loadOpportunities(); });
+        });
+        actions.appendChild(disBtn);
+        row.appendChild(actions);
+      }
+      return row;
+    }
+
+    function renderOppTier(tierId, title, items, isOwner, collapsible, isOpen, onToggle) {
+      if (items.length === 0) return null;
+      const groups = groupByTitle(items);
+      const section = el('section', 'tier');
+      const head = el('div', 'tier-head');
+      const countText = items.length + (items.length === 1 ? ' item' : ' items') + ' · ' + groups.length + (groups.length === 1 ? ' title' : ' titles');
+
+      if (collapsible) {
+        const btn = el('button', 'tier-toggle');
+        btn.type = 'button';
+        btn.setAttribute('aria-expanded', String(isOpen));
+        btn.appendChild(makeChevron(isOpen));
+        btn.appendChild(el('span', 'tier-title', title));
+        btn.appendChild(el('span', 'tier-meta', countText));
+        btn.addEventListener('click', onToggle);
+        head.appendChild(btn);
+      } else {
+        head.appendChild(el('span', 'tier-title', title));
+        head.appendChild(el('span', 'tier-meta', countText));
+      }
+      section.appendChild(head);
+
+      if (collapsible && !isOpen) return section;
+
+      const card = el('div', 'card');
+      groups.forEach(function (g) {
+        if (g.items.length === 1) {
+          card.appendChild(renderSingleOppRow(g.items[0], isOwner));
+          return;
+        }
+        const gKey = tierId + ':' + g.key;
+        const open = expandedGroups.has(gKey);
+        const wrap = el('div', 'group');
+        const gHead = el('div', 'group-head');
+        gHead.setAttribute('role', 'button');
+        gHead.setAttribute('tabindex', '0');
+        gHead.setAttribute('aria-expanded', String(open));
+
+        const lead = el('div', 'group-lead');
+        lead.appendChild(makeChevron(open));
+        const info = el('div', 'row-main');
+        const tl = el('div', 'row-title', g.title_name);
+        const badges = el('span', 'badges');
+        badges.appendChild(el('span', 'count-pill', g.items.length + ' eps'));
+        const span = seasonSpanLabel(g.items);
+        if (span) badges.appendChild(makeTag(span));
+        if (g.nextItem.broadcast_label) badges.appendChild(makeTag(g.nextItem.broadcast_label));
+        const srcs = [];
+        g.items.forEach(function (x) {
+          if (x.source_badge && srcs.indexOf(x.source_badge) < 0) srcs.push(x.source_badge);
+        });
+        srcs.slice(0, 2).forEach(function (s) { badges.appendChild(makeTag(s)); });
+        if (g.scheduledCount > 0) badges.appendChild(makeBadge(g.scheduledCount + ' Rec', 'rec'));
+        tl.appendChild(badges);
+        info.appendChild(tl);
+
+        const next = g.nextItem;
+        const sub = ['Next: ' + fmtEpCode(next.season, next.episode) + ' · ' + fmtDay(next.time) + ', ' + fmtTime(next.time, next.duration), 'Ch ' + next.channel];
+        info.appendChild(el('div', 'row-sub', sub.join(' · ')));
+        lead.appendChild(info);
+        gHead.appendChild(lead);
+
+        if (isOwner) {
+          const actions = el('div', 'actions');
+          if (!next.scheduled) {
+            const recNext = el('button', 'btn primary sm', 'Record Next');
+            recNext.type = 'button';
+            recNext.addEventListener('click', function (ev) {
+              ev.stopPropagation();
+              recordOppAction(next, recNext);
+            });
+            actions.appendChild(recNext);
+          }
+          const disGrp = confirmButton('Dismiss Show', 'Confirm dismiss', 'danger sm', function () {
+            return act('dismiss_group', { title_id: g.title_id, kind: g.kind, is_fast: g.is_fast }).then(function (r) {
+              if (r.ok) { toast(r.message || 'Dismissed show', 'ok'); loadOpportunities(); }
+              else toast(r.error || 'Could not dismiss', 'error');
+            });
+          });
+          disGrp.addEventListener('click', function (ev) { ev.stopPropagation(); });
+          actions.appendChild(disGrp);
+          gHead.appendChild(actions);
+        }
+
+        const toggle = function () {
+          if (expandedGroups.has(gKey)) expandedGroups.delete(gKey);
+          else expandedGroups.add(gKey);
+          if (lastOppData) renderOpportunities(lastOppData);
+        };
+        gHead.addEventListener('click', toggle);
+        gHead.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            toggle();
+          }
+        });
+        wrap.appendChild(gHead);
+
+        if (open) {
+          const list = el('div', 'ep-list');
+          g.items.forEach(function (ep) {
+            const er = el('div', 'ep-row');
+            const em = el('div', 'ep-main');
+            em.appendChild(el('span', 'ep-code', fmtEpCode(ep.season, ep.episode)));
+            if (ep.episode_title) em.appendChild(el('span', 'ep-name', ep.episode_title));
+            em.appendChild(el('span', 'ep-meta', fmtDay(ep.time) + ', ' + fmtTime(ep.time, ep.duration) + ' · Ch ' + ep.channel));
+            if (ep.source_badge && srcs.length > 1) em.appendChild(makeTag(ep.source_badge));
+            if (ep.scheduled) em.appendChild(makeBadge(ep.auto_scheduled ? 'Auto Rec' : 'Rec', 'rec'));
+            er.appendChild(em);
+
+            if (isOwner && !ep.scheduled) {
+              const ea = el('div', 'actions');
+              const rb = el('button', 'btn primary sm', ep.kind === 'upgrade' ? 'Upgrade' : 'Record');
+              rb.type = 'button';
+              rb.addEventListener('click', function () { recordOppAction(ep, rb); });
+              ea.appendChild(rb);
+              const db = el('button', 'btn sm', 'Dismiss');
+              db.type = 'button';
+              db.addEventListener('click', function () {
+                act('dismiss_opportunity', { key: ep.key }).then(function () { loadOpportunities(); });
+              });
+              ea.appendChild(db);
+              er.appendChild(ea);
+            }
+            list.appendChild(er);
+          });
+          wrap.appendChild(list);
+        }
+        card.appendChild(wrap);
+      });
+      section.appendChild(card);
+      return section;
+    }
+
     function renderOpportunities(data) {
       opportunitiesPanel.replaceChildren();
 
-      const summary = el('div', 'filter-bar');
-      const info = el('div', 'row-sub');
+      const summary = el('div', 'opp-summary');
+      const meta = el('div', 'opp-summary-meta');
       const modeLabel = (data.auto_record_mode || 'off').replace(/_/g, ' ');
       if (data.running) {
-        info.textContent = 'Scanning library against Channels DVR guide...';
+        meta.appendChild(el('span', '', 'Scanning library against Channels DVR guide...'));
       } else if (data.scanned_at) {
         const when = new Date(data.scanned_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-        info.textContent = 'Last scan ' + when + ' (' + (data.duration_ms || 0) + 'ms) · ' + (data.missing_count || 0) + ' missing · ' + (data.upgrade_count || 0) + ' upgrades · ' + (data.devices_scanned || 0) + ' lineups · Auto-record: ' + modeLabel;
+        meta.appendChild(el('span', '', 'Scanned ' + when + ' (' + ((data.duration_ms || 0) / 1000).toFixed(1) + 's)'));
+        meta.appendChild(el('span', '', '· ' + (data.missing_count || 0) + ' missing · ' + (data.upgrade_count || 0) + ' upgrades'));
+        meta.appendChild(makeBadge('Auto-record: ' + modeLabel, data.auto_record_mode && data.auto_record_mode !== 'off' ? 'info' : ''));
       } else {
-        info.textContent = 'No scan run yet · Auto-record: ' + modeLabel;
+        meta.appendChild(el('span', '', 'No scan run yet'));
+        meta.appendChild(makeBadge('Auto-record: ' + modeLabel, ''));
       }
-      summary.appendChild(info);
+      summary.appendChild(meta);
 
       if (data.is_owner) {
         const scanBtn = el('button', 'btn primary', data.running ? 'Scanning...' : 'Scan Now');
@@ -513,7 +796,7 @@
       const filters = el('div', 'filter-bar');
       filters.appendChild(renderFilterPills('kind', [['all', 'All'], ['missing', 'Missing'], ['upgrade', 'Upgrades']]));
       filters.appendChild(renderFilterPills('media', [['all', 'All Media'], ['movie', 'Movies'], ['show', 'TV']]));
-      filters.appendChild(renderFilterPills('source', [['all', 'All Sources'], ['nonfast', 'Non-FAST'], ['fast', 'FAST']]));
+      filters.appendChild(renderFilterPills('source', [['all', 'All Sources'], ['nonfast', 'Broadcast & Cable'], ['fast', 'FAST']]));
       opportunitiesPanel.appendChild(filters);
 
       const items = (data.opportunities || []).filter(function (o) {
@@ -530,61 +813,20 @@
         return;
       }
 
-      const card = el('div', 'card');
-      items.forEach(function (o) {
-        const row = el('div', 'row');
-        const main = el('div', 'row-main');
-        let heading = o.title_name;
-        if (o.media_kind === 'movie' && o.year) heading += ' (' + o.year + ')';
-        else if (o.season || o.episode) heading += ' S' + String(o.season).padStart(2, '0') + 'E' + String(o.episode).padStart(2, '0');
-        const tl = el('div', 'row-title', heading);
-        const badges = el('span', 'badges');
-        badges.appendChild(makeBadge(o.kind === 'upgrade' ? 'UPGRADE' : 'MISSING', o.kind === 'upgrade' ? 'good' : 'warn'));
-        if (o.scheduled) badges.appendChild(makeBadge(o.auto_scheduled ? 'AUTO REC' : 'REC', 'rec'));
-        if (o.kind === 'upgrade' && o.current_quality) badges.appendChild(makeBadge(o.current_quality + ' → ' + o.broadcast_label));
-        else if (o.broadcast_label) badges.appendChild(makeBadge(o.broadcast_label));
-        if (o.source_badge) badges.appendChild(makeBadge(o.source_badge));
-        if (!o.high_confidence) badges.appendChild(makeBadge('CHECK YEAR', 'warn'));
-        tl.appendChild(badges);
-        main.appendChild(tl);
+      const upgrades = items.filter(function (o) { return o.kind === 'upgrade'; });
+      const missingDirect = items.filter(function (o) { return o.kind === 'missing' && !o.is_fast; });
+      const missingFast = items.filter(function (o) { return o.kind === 'missing' && o.is_fast; });
 
-        const sub = [fmtDay(o.time) + ', ' + fmtTime(o.time, o.duration), 'Ch ' + o.channel];
-        if (o.episode_title) sub.push(o.episode_title);
-        main.appendChild(el('div', 'row-sub', sub.join(' · ')));
-        row.appendChild(main);
-
-        if (data.is_owner && !o.scheduled) {
-          const actions = el('div', 'actions');
-          const recBtn = el('button', 'btn primary', o.kind === 'upgrade' ? 'Record Upgrade' : 'Record');
-          recBtn.type = 'button';
-          recBtn.addEventListener('click', function () {
-            recBtn.disabled = true;
-            act('record_opportunity', {
-              ref: o.airing_ref,
-              key: o.key,
-              title_id: o.title_id,
-              slot_id: o.slot_id || 0,
-              season: o.season || 0,
-              episode: o.episode || 0,
-              is_upgrade: o.kind === 'upgrade'
-            }).then(function (r) {
-              if (r.ok) { toast(r.message || 'Scheduled recording', 'ok'); load(); loadOpportunities(); }
-              else toast(r.error || 'Could not schedule', 'error');
-            }).finally(function () { recBtn.disabled = false; });
-          });
-          actions.appendChild(recBtn);
-
-          const disBtn = el('button', 'btn', 'Dismiss');
-          disBtn.type = 'button';
-          disBtn.addEventListener('click', function () {
-            act('dismiss_opportunity', { key: o.key }).then(function () { loadOpportunities(); });
-          });
-          actions.appendChild(disBtn);
-          row.appendChild(actions);
-        }
-        card.appendChild(row);
+      const t1 = renderOppTier('upgrades', 'Quality Upgrades', upgrades, data.is_owner, false, true, null);
+      if (t1) opportunitiesPanel.appendChild(t1);
+      const t2 = renderOppTier('missing-direct', 'Missing · Broadcast & Cable', missingDirect, data.is_owner, false, true, null);
+      if (t2) opportunitiesPanel.appendChild(t2);
+      const showFastOpen = fastTierOpen || oppFilter.source === 'fast';
+      const t3 = renderOppTier('missing-fast', 'Missing · FAST Channels (Pluto / Samsung)', missingFast, data.is_owner, oppFilter.source !== 'fast', showFastOpen, function () {
+        fastTierOpen = !fastTierOpen;
+        renderOpportunities(data);
       });
-      opportunitiesPanel.appendChild(card);
+      if (t3) opportunitiesPanel.appendChild(t3);
     }
 
     function doSearch() {
@@ -623,6 +865,10 @@
     }
 
     load();
+    rpc('opportunities').then(function (data) {
+      lastOppData = data;
+      updateOppTabCount(data);
+    }).catch(function () {});
   }
 
   function initRecord() {
@@ -743,9 +989,9 @@
         const badges = el('span', 'badges');
         if (a.scheduled) badges.appendChild(makeBadge('REC', 'rec'));
         if (a.likely_upgrade) badges.appendChild(makeBadge('UPGRADE', 'good'));
-        if (a.quality_label) badges.appendChild(makeBadge(a.quality_label));
+        if (a.quality_label) badges.appendChild(makeTag(a.quality_label));
         if (a.confidence === 'ambiguous') badges.appendChild(makeBadge('CHECK MATCH', 'warn'));
-        if (a.source_badge) badges.appendChild(makeBadge(a.source_badge));
+        if (a.source_badge) badges.appendChild(makeTag(a.source_badge));
         tl.appendChild(badges);
         main.appendChild(tl);
         const subParts = [fmtDay(a.time) + ', ' + fmtTime(a.time, a.duration), 'Ch ' + a.channel];
@@ -780,6 +1026,10 @@
     }
 
     load();
+    rpc('opportunities').then(function (data) {
+      lastOppData = data;
+      updateOppTabCount(data);
+    }).catch(function () {});
   }
 
   if (document.body.dataset.page === 'record') initRecord();

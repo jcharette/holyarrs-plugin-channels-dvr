@@ -689,6 +689,33 @@ func (m *Manager) DismissOpportunity(key string) {
 			m.latest.Opportunities[i].Dismissed = true
 		}
 	}
+	m.recountLocked()
+	m.mu.Unlock()
+}
+
+// DismissGroup persists dismissal for all opportunities of titleID within the
+// specified kind ("missing"/"upgrade", or "" for any) and FAST tier.
+func (m *Manager) DismissGroup(titleID int64, kind string, isFAST bool) int {
+	var keys []string
+	m.mu.Lock()
+	for i := range m.latest.Opportunities {
+		o := &m.latest.Opportunities[i]
+		if o.TitleID != titleID || o.Dismissed || o.IsFAST != isFAST {
+			continue
+		}
+		if kind != "" && o.Kind != kind {
+			continue
+		}
+		o.Dismissed = true
+		keys = append(keys, o.Key)
+	}
+	m.recountLocked()
+	m.mu.Unlock()
+	m.state.dismissMany(keys, m.now())
+	return len(keys)
+}
+
+func (m *Manager) recountLocked() {
 	m.latest.MissingCount = 0
 	m.latest.UpgradeCount = 0
 	for _, o := range m.latest.Opportunities {
@@ -701,7 +728,6 @@ func (m *Manager) DismissOpportunity(key string) {
 			m.latest.UpgradeCount++
 		}
 	}
-	m.mu.Unlock()
 }
 
 func (m *Manager) scheduleAiring(ctx context.Context, ar channels.Airing) (channels.Job, error) {
