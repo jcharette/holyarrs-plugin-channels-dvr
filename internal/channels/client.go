@@ -15,18 +15,20 @@ import (
 )
 
 const (
-	maxStatusBytes = 1 << 20  // 1 MiB
-	maxListBytes   = 8 << 20  // 8 MiB
-	maxFilesBytes  = 16 << 20 // 16 MiB
+	maxStatusBytes = 1 << 20   // 1 MiB
+	maxListBytes   = 8 << 20   // 8 MiB
+	maxFilesBytes  = 16 << 20  // 16 MiB
+	maxGuideBytes  = 128 << 20 // 128 MiB per device streamed guide
 	maxSSELine     = 64 << 10
 )
 
 // Client communicates with a Channels DVR Server REST and SSE API.
 // Outbound requests use http.ProxyFromEnvironment so HolyArrs' plugin sandbox proxy works.
 type Client struct {
-	baseURL string
-	http    *http.Client
-	sseHTTP *http.Client
+	baseURL   string
+	http      *http.Client
+	guideHTTP *http.Client
+	sseHTTP   *http.Client
 }
 
 // NewClient constructs a Channels DVR API client targeting baseURL.
@@ -43,6 +45,10 @@ func NewClient(baseURL string) *Client {
 		http: &http.Client{
 			Transport: tr,
 			Timeout:   10 * time.Second,
+		},
+		guideHTTP: &http.Client{
+			Transport: tr,
+			Timeout:   45 * time.Second,
 		},
 		sseHTTP: &http.Client{
 			Transport: tr,
@@ -72,6 +78,67 @@ func (c *Client) Lineups(ctx context.Context) (Lineups, error) {
 		out = Lineups{}
 	}
 	return out, err
+}
+
+func (c *Client) Devices(ctx context.Context) ([]Device, error) {
+	var out []Device
+	err := c.getJSON(ctx, "/devices", maxListBytes, &out)
+	if out == nil {
+		out = []Device{}
+	}
+	return out, err
+}
+
+// StreamDeviceGuide streams GET /devices/{id}/guide?duration=<sec> one channel
+// block at a time and calls fn for each airing until fn returns false or EOF.
+func (c *Client) StreamDeviceGuide(ctx context.Context, deviceID string, durationSec int64, fn func(Airing) bool) error {
+	if err := validatePathID(deviceID); err != nil {
+		return fmt.Errorf("device id: %w", err)
+	}
+	if durationSec <= 0 {
+		durationSec = 48 * 3600
+	}
+	path := fmt.Sprintf("/devices/%s/guide?duration=%d", url.PathEscape(deviceID), durationSec)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.guideHTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("channels dvr %s: HTTP %d", req.URL.Path, resp.StatusCode)
+	}
+
+	dec := json.NewDecoder(io.LimitReader(resp.Body, maxGuideBytes))
+	tok, err := dec.Token()
+	if err != nil {
+		return fmt.Errorf("decode guide start: %w", err)
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
+		return fmt.Errorf("unexpected guide token %v", tok)
+	}
+	for dec.More() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var entry GuideChannelEntry
+		if err := dec.Decode(&entry); err != nil {
+			return fmt.Errorf("decode guide entry: %w", err)
+		}
+		for _, a := range entry.Airings {
+			if a.Channel == "" {
+				a.Channel = entry.Channel.Number
+			}
+			if !fn(a) {
+				return nil
+			}
+		}
+	}
+	return nil
 }
 
 func (c *Client) Jobs(ctx context.Context) ([]Job, error) {

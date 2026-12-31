@@ -240,3 +240,25 @@ func TestAiringCategoryAndPhiloBadgeFallbacks(t *testing.T) {
 		})
 	}
 }
+
+func TestIsFASTSourceAndExcludedName(t *testing.T) {
+	f := NewSourceFilter([]string{"M3U-Tunarr", "VIRTUAL", "tunarr", "virtual"})
+	if !f.ExcludedName("M3U-Tunarr") || !f.ExcludedName("Virtual Channels") || f.ExcludedName("TVE-Philo") {
+		t.Fatal("unexpected ExcludedName results")
+	}
+	if !IsFASTSource(channels.Airing{Source: "xmltv:FastChannels", Genres: []string{"Pluto TV"}}) {
+		t.Fatal("expected Pluto to be FAST")
+	}
+	if !IsFASTSource(channels.Airing{Source: "xmltv:FastChannels", Genres: []string{"Samsung TV Plus"}}) {
+		t.Fatal("expected Samsung to be FAST")
+	}
+	if !IsFASTSource(channels.Airing{Source: "xmltv:FastChannels"}) {
+		t.Fatal("expected generic FastChannels to be FAST")
+	}
+	if IsFASTSource(channels.Airing{Source: "xmltv:FastChannels", Genres: []string{"Philo"}}) {
+		t.Fatal("Philo should not be classified as FAST")
+	}
+	if IsFASTSource(channels.Airing{Source: "tms", Channel: "5.1"}) {
+		t.Fatal("OTA should not be classified as FAST")
+	}
+}

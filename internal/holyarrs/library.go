@@ -15,15 +15,30 @@ type TitleQuality struct {
 	Codec      string `json:"codec"`
 }
 
-// CopyFile is a simplified media file returned by GET /api/v1/titles/{id}/copies.
+// CopyFile is a simplified media file returned by GET /api/v1/titles/{id}/copies
+// or nested in GET /api/v1/titles/{id}/episodes?files=1.
 type CopyFile struct {
 	ID           int64        `json:"ID"`
+	Protected    bool         `json:"Protected"`
 	SlotIDs      []int64      `json:"SlotIDs"`
 	VersionID    int64        `json:"VersionID"`
 	RelativePath string       `json:"RelativePath"`
 	Size         int64        `json:"Size"`
 	Quality      TitleQuality `json:"Quality"`
 	State        string       `json:"State"`
+}
+
+// BriefSlot is one movie slot's state in GET /api/v1/titles?brief=1.
+type BriefSlot struct {
+	State string `json:"state"`
+}
+
+// BriefTitle is one entry returned by GET /api/v1/titles?brief=1.
+type BriefTitle struct {
+	ID    int64       `json:"id"`
+	Kind  string      `json:"kind"`
+	Name  string      `json:"name"`
+	Slots []BriefSlot `json:"slots"`
 }
 
 // CopyVersion is a simplified version returned by GET /api/v1/titles/{id}/copies.
@@ -41,19 +56,23 @@ type TitleCopies struct {
 
 // EpisodeSlot describes a version slot inside GET /api/v1/titles/{id}/episodes.
 type EpisodeSlot struct {
-	ID          int64  `json:"id"`
-	VersionID   int64  `json:"version_id"`
-	State       string `json:"state"`
-	FileID      *int64 `json:"file_id"`
-	FileMissing bool   `json:"file_missing"`
+	ID          int64     `json:"id"`
+	VersionID   int64     `json:"version_id"`
+	State       string    `json:"state"`
+	FileID      *int64    `json:"file_id"`
+	FileMissing bool      `json:"file_missing"`
+	GoodEnough  bool      `json:"good_enough"`
+	File        *CopyFile `json:"file,omitempty"`
 }
 
 // EpisodeView is one episode returned by GET /api/v1/titles/{id}/episodes.
 type EpisodeView struct {
-	ID      int64         `json:"id"`
-	Season  int           `json:"season"`
-	Episode int           `json:"episode"`
-	Slots   []EpisodeSlot `json:"slots"`
+	ID           int64         `json:"id"`
+	Season       int           `json:"season"`
+	Episode      int           `json:"episode"`
+	KeepUpToDate bool          `json:"keep_up_to_date"`
+	Dropped      bool          `json:"dropped,omitempty"`
+	Slots        []EpisodeSlot `json:"slots"`
 }
 
 // ManualImportItem matches importer.ByHandItem on POST /api/v1/manual-import.
@@ -130,6 +149,35 @@ func (c *Client) GetTitleEpisodes(ctx context.Context, titleID int64) ([]Episode
 		return []EpisodeView{}, nil
 	}
 	return resp.Episodes, nil
+}
+
+// GetTitleEpisodesWithFiles fetches episodes including attached file quality details.
+func (c *Client) GetTitleEpisodesWithFiles(ctx context.Context, titleID int64) ([]EpisodeView, error) {
+	var resp struct {
+		Episodes []EpisodeView `json:"episodes"`
+	}
+	path := "/api/v1/titles/" + strconv.FormatInt(titleID, 10) + "/episodes?files=1"
+	if err := c.doJSONLimit(ctx, c.api, http.MethodGet, path, 8<<20, nil, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Episodes == nil {
+		return []EpisodeView{}, nil
+	}
+	return resp.Episodes, nil
+}
+
+// ListTitlesBrief fetches all Library titles via GET /api/v1/titles?brief=1.
+func (c *Client) ListTitlesBrief(ctx context.Context) ([]BriefTitle, error) {
+	var resp struct {
+		Titles []BriefTitle `json:"titles"`
+	}
+	if err := c.doJSONLimit(ctx, c.api, http.MethodGet, "/api/v1/titles?brief=1", 16<<20, nil, &resp); err != nil {
+		return nil, err
+	}
+	if resp.Titles == nil {
+		return []BriefTitle{}, nil
+	}
+	return resp.Titles, nil
 }
 
 // ManualImport asks HolyArrs to import one or more files from a plugin-granted folder.

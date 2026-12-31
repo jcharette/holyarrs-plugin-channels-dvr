@@ -18,6 +18,7 @@ import (
 	"holyarrs-plugin-channels-dvr/internal/holyarrs"
 	"holyarrs-plugin-channels-dvr/internal/importer"
 	"holyarrs-plugin-channels-dvr/internal/match"
+	"holyarrs-plugin-channels-dvr/internal/scanner"
 )
 
 //go:embed web/*
@@ -31,11 +32,13 @@ type App struct {
 	ha       *holyarrs.Client
 	filter   *match.SourceFilter
 	importer *importer.Manager
+	scanner  *scanner.Manager
 	source   *dvrsource.Handler
 	nonces   *nonceStore
 	log      *slog.Logger
 	now      func() time.Time
 
+	runCtx    context.Context
 	refreshCh chan struct{}
 }
 
@@ -48,23 +51,29 @@ func New(cfg config.Config, log *slog.Logger) *App {
 	cache := channels.NewCache(dvr)
 	ha := holyarrs.NewClient(cfg.HolyArrsTarget, cfg.HolyArrsToken)
 	filter := match.NewSourceFilter(cfg.ExcludeSources)
+	imp := importer.NewManager(cfg, cache, ha, log)
+	sc := scanner.NewManager(cfg, dvr, cache, ha, filter, log)
+	imp.SetUpgradeCheck(sc.IsUpgradeJob)
 	return &App{
 		cfg:       cfg,
 		dvr:       dvr,
 		cache:     cache,
 		ha:        ha,
 		filter:    filter,
-		importer:  importer.NewManager(cfg, cache, ha, log),
+		importer:  imp,
+		scanner:   sc,
 		source:    dvrsource.NewHandler(cfg, dvr, cache, filter),
 		nonces:    newNonceStore(),
 		log:       log,
 		now:       time.Now,
+		runCtx:    context.Background(),
 		refreshCh: make(chan struct{}, 1),
 	}
 }
 
 // Run declares pages, primes the cache/widget, and serves hooks until ctx is canceled.
 func (a *App) Run(ctx context.Context) error {
+	a.runCtx = ctx
 	if err := a.declarePages(ctx); err != nil {
 		a.log.Warn("failed to declare pages on startup", "err", err)
 	}
@@ -74,8 +83,9 @@ func (a *App) Run(ctx context.Context) error {
 	a.importer.Sync(ctx)
 
 	var wg sync.WaitGroup
-	wg.Add(6)
+	wg.Add(7)
 	go func() { defer wg.Done(); a.refreshLoop(ctx) }()
+	go func() { defer wg.Done(); a.scanLoop(ctx) }()
 	go func() { defer wg.Done(); a.dvr.WatchEvents(ctx, func(string) { a.triggerRefresh() }) }()
 	go func() { defer wg.Done(); a.pollLoop(ctx, "sections", a.handleSectionJob) }()
 	go func() { defer wg.Done(); a.pollLoop(ctx, "pages", a.handlePageJob) }()
@@ -85,6 +95,33 @@ func (a *App) Run(ctx context.Context) error {
 	<-ctx.Done()
 	wg.Wait()
 	return nil
+}
+
+func (a *App) scanLoop(ctx context.Context) {
+	// Delay initial scan slightly so startup and UI hooks stay responsive.
+	delay := time.NewTimer(15 * time.Second)
+	select {
+	case <-ctx.Done():
+		delay.Stop()
+		return
+	case <-delay.C:
+	}
+	if res := a.scanner.Scan(ctx); res.AutoScheduled > 0 {
+		a.updateHomeWidget(ctx, a.cache.Snapshot())
+	}
+
+	ticker := time.NewTicker(4 * time.Hour)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if res := a.scanner.Scan(ctx); res.AutoScheduled > 0 {
+				a.updateHomeWidget(ctx, a.cache.Snapshot())
+			}
+		}
+	}
 }
 
 func (a *App) declarePages(ctx context.Context) error {

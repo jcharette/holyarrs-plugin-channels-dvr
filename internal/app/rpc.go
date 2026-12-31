@@ -16,6 +16,7 @@ import (
 	"holyarrs-plugin-channels-dvr/internal/holyarrs"
 	"holyarrs-plugin-channels-dvr/internal/importer"
 	"holyarrs-plugin-channels-dvr/internal/match"
+	"holyarrs-plugin-channels-dvr/internal/scanner"
 )
 
 var (
@@ -110,6 +111,11 @@ func (a *App) handleRPC(ctx context.Context, path string, viewer *holyarrs.Viewe
 			return holyarrs.FeedAnswer{Status: 400}, true
 		}
 		payload = a.rpcRecordings(viewer)
+	case "opportunities":
+		if len(parts) != 2 {
+			return holyarrs.FeedAnswer{Status: 400}, true
+		}
+		payload = a.rpcOpportunities(viewer)
 	case "libsearch":
 		if len(parts) != 3 {
 			return holyarrs.FeedAnswer{Status: 400}, true
@@ -432,6 +438,7 @@ func (a *App) rpcAction(ctx context.Context, nonce, action, encBody string, view
 		if err := a.dvr.DeleteJob(actCtx, in.ID); err != nil {
 			return actionResponse{OK: false, Action: action, Error: err.Error()}
 		}
+		a.scanner.NoteJobCancelled(in.ID)
 		snap := a.cache.Refresh(actCtx)
 		a.updateHomeWidget(actCtx, snap)
 		return actionResponse{OK: true, Action: action, ID: in.ID, Message: "Cancelled recording"}
@@ -477,6 +484,47 @@ func (a *App) rpcAction(ctx context.Context, nonce, action, encBody string, view
 		a.importer.Dismiss(in.FileID)
 		return actionResponse{OK: true, Action: action, ID: in.FileID, Message: "Dismissed recording"}
 
+	case "scan_opportunities":
+		scanCtx := a.runCtx
+		if scanCtx == nil {
+			scanCtx = context.Background()
+		}
+		if a.scanner.StartAsync(scanCtx) {
+			return actionResponse{OK: true, Action: action, Message: "Scan started"}
+		}
+		return actionResponse{OK: true, Action: action, Message: "Scan already running"}
+
+	case "record_opportunity":
+		var in struct {
+			Ref       string `json:"ref"`
+			Key       string `json:"key"`
+			TitleID   int64  `json:"title_id"`
+			SlotID    int64  `json:"slot_id"`
+			Season    int    `json:"season"`
+			Episode   int    `json:"episode"`
+			IsUpgrade bool   `json:"is_upgrade"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.Ref == "" {
+			return actionResponse{OK: false, Action: action, Error: "missing airing reference"}
+		}
+		job, err := a.scanner.RecordOpportunity(actCtx, in.Ref, in.Key, in.TitleID, in.SlotID, in.Season, in.Episode, in.IsUpgrade)
+		if err != nil {
+			return actionResponse{OK: false, Action: action, Error: err.Error()}
+		}
+		snap := a.cache.Refresh(actCtx)
+		a.updateHomeWidget(actCtx, snap)
+		return actionResponse{OK: true, Action: action, ID: job.ID, Message: "Scheduled recording"}
+
+	case "dismiss_opportunity":
+		var in struct {
+			Key string `json:"key"`
+		}
+		if err := decodeB64JSON(encBody, &in); err != nil || in.Key == "" {
+			return actionResponse{OK: false, Action: action, Error: "missing opportunity key"}
+		}
+		a.scanner.DismissOpportunity(in.Key)
+		return actionResponse{OK: true, Action: action, ID: in.Key, Message: "Dismissed opportunity"}
+
 	default:
 		return actionResponse{OK: false, Action: action, Error: fmt.Sprintf("unknown action %q", action)}
 	}
@@ -497,6 +545,20 @@ func (a *App) rpcRecordings(viewer *holyarrs.Viewer) recordingsResponse {
 		FolderGranted: a.cfg.DVRFolder != "",
 		AutoImport:    a.cfg.AutoImportEnabled,
 		Recordings:    a.importer.List(),
+	}
+}
+
+type opportunitiesResponse struct {
+	OK      bool `json:"ok"`
+	IsOwner bool `json:"is_owner"`
+	scanner.ScanResult
+}
+
+func (a *App) rpcOpportunities(viewer *holyarrs.Viewer) opportunitiesResponse {
+	return opportunitiesResponse{
+		OK:         true,
+		IsOwner:    viewer != nil && viewer.Owner,
+		ScanResult: a.scanner.Snapshot(),
 	}
 }
 

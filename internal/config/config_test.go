@@ -29,6 +29,30 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.AutoImportEnabled || !cfg.WaitForComskip || cfg.ComskipTimeoutMin != DefaultComskipTimeoutMin || cfg.DVRWindowHours != DefaultDVRWindowHours {
 		t.Fatalf("unexpected slice2 defaults: %+v", cfg)
 	}
+	if cfg.ScanWindowHours != DefaultScanWindowHours || cfg.AutoRecordMode != AutoRecordOff || cfg.AutoRecordMaxPerScan != DefaultAutoRecordMaxPerScan || cfg.AutoRecordMaxPending != DefaultAutoRecordMaxPending {
+		t.Fatalf("unexpected scanner defaults: %+v", cfg)
+	}
+}
+
+func TestLoadScannerSettings(t *testing.T) {
+	env := map[string]string{
+		"HOLYARRS_PLUGIN_SETTING_SCAN_WINDOW_HOURS":        "200",
+		"HOLYARRS_PLUGIN_SETTING_AUTO_RECORD_MODE":         "missing_and_upgrades",
+		"HOLYARRS_PLUGIN_SETTING_AUTO_RECORD_MAX_PER_SCAN": "0",
+		"HOLYARRS_PLUGIN_SETTING_AUTO_RECORD_MAX_PENDING":  "500",
+	}
+	cfg, err := Load(func(k string) string { return env[k] }, false)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.ScanWindowHours != 168 || cfg.AutoRecordMode != AutoRecordMissingAndUpgrades || cfg.AutoRecordMaxPerScan != 1 || cfg.AutoRecordMaxPending != 100 {
+		t.Fatalf("unexpected scanner values: %+v", cfg)
+	}
+
+	env["HOLYARRS_PLUGIN_SETTING_AUTO_RECORD_MODE"] = "everything"
+	if _, err := Load(func(k string) string { return env[k] }, false); err == nil {
+		t.Fatal("expected error for invalid auto_record_mode")
+	}
 }
 
 func TestLoadSlice2Settings(t *testing.T) {

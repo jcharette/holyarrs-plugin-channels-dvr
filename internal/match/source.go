@@ -47,6 +47,35 @@ func (f *SourceFilter) Excluded(a channels.Airing) bool {
 	return false
 }
 
+// ExcludedName reports whether a lineup or device name matches any exclude token.
+func (f *SourceFilter) ExcludedName(name string) bool {
+	if f == nil || len(f.tokens) == 0 {
+		return false
+	}
+	low := strings.ToLower(strings.TrimSpace(name))
+	if low == "" {
+		return false
+	}
+	for _, tok := range f.tokens {
+		if strings.Contains(low, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsFASTSource reports whether an airing comes from an ad-supported FAST channel
+// (Pluto, Samsung, or generic FAST). FAST streams may fill missing library slots
+// but are excluded from quality upgrades.
+func IsFASTSource(a channels.Airing) bool {
+	switch SourceBadge(a) {
+	case "Pluto", "Samsung", "FAST":
+		return true
+	default:
+		return false
+	}
+}
+
 // SourceBadge returns a short display label for an airing's source.
 func SourceBadge(a channels.Airing) string {
 	src := strings.ToLower(a.Source)

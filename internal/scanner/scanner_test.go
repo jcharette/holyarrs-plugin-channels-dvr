@@ -1,0 +1,236 @@
+package scanner
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"holyarrs-plugin-channels-dvr/internal/channels"
+	"holyarrs-plugin-channels-dvr/internal/config"
+	"holyarrs-plugin-channels-dvr/internal/holyarrs"
+	"holyarrs-plugin-channels-dvr/internal/match"
+)
+
+func TestScanFindsMissingAndUpgradesAndRanksSources(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	var mu sync.Mutex
+	var scheduled []channels.NewJobRequest
+
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr":
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/lineups":
+			_ = json.NewEncoder(w).Encode(channels.Lineups{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/jobs":
+			_ = json.NewEncoder(w).Encode([]channels.Job{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/rules":
+			_ = json.NewEncoder(w).Encode([]channels.Rule{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/files":
+			_ = json.NewEncoder(w).Encode([]channels.DVRFile{})
+		case r.Method == http.MethodGet && r.URL.Path == "/devices":
+			_ = json.NewEncoder(w).Encode([]channels.Device{
+				{DeviceID: "10C06D6C", FriendlyName: "OTA"},
+				{DeviceID: "M3U-Tunarr", FriendlyName: "Tunarr"},
+				{DeviceID: "M3U-FastChannels Pluto TV US", FriendlyName: "Pluto"},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/devices/10C06D6C/guide":
+			_ = json.NewEncoder(w).Encode([]channels.GuideChannelEntry{
+				{
+					Airings: []channels.Airing{
+						{
+							Source:      "tms",
+							Channel:     "5.1",
+							Time:        now.Unix() + 3600,
+							Duration:    7200,
+							Title:       "Low Quality Movie (2020)",
+							ReleaseYear: 2020,
+							Categories:  []string{"Movie"},
+							Tags:        []string{"HD", "1080i"},
+							ProgramID:   "MV100",
+						},
+						{
+							Source:      "tms",
+							Channel:     "5.1",
+							Time:        now.Unix() + 5400,
+							Duration:    7200,
+							Title:       "BluRay Movie (2021)",
+							ReleaseYear: 2021,
+							Categories:  []string{"Movie"},
+							Tags:        []string{"HD", "1080i"},
+							ProgramID:   "MV200",
+						},
+						{
+							Source:      "tms",
+							Channel:     "5.1",
+							Time:        now.Unix() + 7200,
+							Duration:    7200,
+							Title:       "Protected Movie (2022)",
+							ReleaseYear: 2022,
+							Categories:  []string{"Movie"},
+							Tags:        []string{"HD", "1080i"},
+							ProgramID:   "MV300",
+						},
+						{
+							Source:        "tms",
+							Channel:       "4.1",
+							Time:          now.Unix() + 9000,
+							Duration:      1800,
+							Title:         "Great Show",
+							EpisodeTitle:  "Missing Ep",
+							SeasonNumber:  2,
+							EpisodeNumber: 3,
+							Categories:    []string{"Episode"},
+							Tags:          []string{"HD", "720p"},
+							ProgramID:     "EP001",
+						},
+					},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/devices/M3U-FastChannels Pluto TV US/guide":
+			_ = json.NewEncoder(w).Encode([]channels.GuideChannelEntry{
+				{
+					Airings: []channels.Airing{
+						{
+							Source:      "xmltv:FastChannels",
+							Channel:     "2001",
+							Time:        now.Unix() + 1800,
+							Duration:    7200,
+							Title:       "Missing Movie (2019)",
+							ReleaseYear: 2019,
+							Categories:  []string{"Movie"},
+							Genres:      []string{"Pluto TV"},
+						},
+						{
+							// FAST upgrade must be ignored for owned Low Quality Movie.
+							Source:      "xmltv:FastChannels",
+							Channel:     "2002",
+							Time:        now.Unix() + 1800,
+							Duration:    7200,
+							Title:       "Low Quality Movie (2020)",
+							ReleaseYear: 2020,
+							Categories:  []string{"Movie"},
+							Genres:      []string{"Pluto TV"},
+							Tags:        []string{"4K"},
+						},
+					},
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/dvr/jobs/new":
+			var req channels.NewJobRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			mu.Lock()
+			scheduled = append(scheduled, req)
+			id := fmt.Sprintf("auto-%d", len(scheduled))
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(channels.Job{ID: id, Name: req.Name})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer dvrSrv.Close()
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/titles":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"titles": []holyarrs.BriefTitle{
+					{ID: 1, Kind: "movie", Name: "Missing Movie", Slots: []holyarrs.BriefSlot{{State: "wanted"}}},
+					{ID: 2, Kind: "movie", Name: "Low Quality Movie", Slots: []holyarrs.BriefSlot{{State: "in_library"}}},
+					{ID: 3, Kind: "movie", Name: "BluRay Movie", Slots: []holyarrs.BriefSlot{{State: "in_library"}}},
+					{ID: 4, Kind: "movie", Name: "Protected Movie", Slots: []holyarrs.BriefSlot{{State: "in_library"}}},
+					{ID: 5, Kind: "show", Name: "Great Show"},
+				},
+			})
+		case "/api/v1/titles/1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "kind": "movie", "name": "Missing Movie", "year": 2019})
+		case "/api/v1/titles/1/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{Versions: []holyarrs.CopyVersion{{ID: 1, IsMain: true, SlotID: 11}}})
+		case "/api/v1/titles/2":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 2, "kind": "movie", "name": "Low Quality Movie", "year": 2020})
+		case "/api/v1/titles/2/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{
+				Files:    []holyarrs.CopyFile{{ID: 20, State: "present", Quality: holyarrs.TitleQuality{Resolution: 480, Source: "sdtv"}}},
+				Versions: []holyarrs.CopyVersion{{ID: 2, IsMain: true, SlotID: 22}},
+			})
+		case "/api/v1/titles/3":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 3, "kind": "movie", "name": "BluRay Movie", "year": 2021})
+		case "/api/v1/titles/3/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{
+				Files:    []holyarrs.CopyFile{{ID: 30, State: "present", Quality: holyarrs.TitleQuality{Resolution: 720, Source: "bluray"}}},
+				Versions: []holyarrs.CopyVersion{{ID: 3, IsMain: true, SlotID: 33}},
+			})
+		case "/api/v1/titles/4":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 4, "kind": "movie", "name": "Protected Movie", "year": 2022})
+		case "/api/v1/titles/4/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{
+				Files:    []holyarrs.CopyFile{{ID: 40, Protected: true, State: "present", Quality: holyarrs.TitleQuality{Resolution: 480, Source: "sdtv"}}},
+				Versions: []holyarrs.CopyVersion{{ID: 4, IsMain: true, SlotID: 44}},
+			})
+		case "/api/v1/titles/5/episodes":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"episodes": []holyarrs.EpisodeView{
+					{ID: 50, Season: 2, Episode: 3, Slots: []holyarrs.EpisodeSlot{{ID: 501, State: "wanted"}}},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer haSrv.Close()
+
+	cfg := config.Config{
+		HolyArrsTarget:       haSrv.URL,
+		HolyArrsToken:        "tok",
+		ChannelsURL:          dvrSrv.URL,
+		ExcludeSources:       []string{"M3U-Tunarr", "VIRTUAL", "tunarr", "virtual"},
+		ScanWindowHours:      48,
+		AutoRecordMode:       config.AutoRecordMissingAndUpgrades,
+		AutoRecordMaxPerScan: 2,
+		AutoRecordMaxPending: 10,
+	}
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
+	cache.Refresh(context.Background())
+	ha := holyarrs.NewClient(haSrv.URL, "tok")
+	filter := match.NewSourceFilter(cfg.ExcludeSources)
+
+	m := NewManager(cfg, dvr, cache, ha, filter, nil)
+	m.SetNow(func() time.Time { return now })
+
+	res := m.Scan(context.Background())
+	if res.Error != "" {
+		t.Fatalf("unexpected scan error: %s", res.Error)
+	}
+	if res.DevicesScanned != 2 {
+		t.Fatalf("DevicesScanned = %d, want 2 (Tunarr skipped)", res.DevicesScanned)
+	}
+	if res.MissingCount != 2 || res.UpgradeCount != 1 {
+		t.Fatalf("counts missing=%d upgrade=%d, want 2 and 1: %+v", res.MissingCount, res.UpgradeCount, res.Opportunities)
+	}
+	// Missing non-FAST (Great Show) must come first, then Missing FAST (Missing Movie), then Upgrade (Low Quality Movie via OTA, NOT Pluto 4K).
+	if res.Opportunities[0].TitleName != "Great Show" || res.Opportunities[1].TitleName != "Missing Movie" || res.Opportunities[2].TitleName != "Low Quality Movie" {
+		t.Fatalf("unexpected order: %+v", res.Opportunities)
+	}
+	if res.Opportunities[2].SourceBadge != "OTA" || !m.IsUpgradeJob(res.Opportunities[2].JobID) && res.Opportunities[2].JobID != "" {
+		t.Fatalf("upgrade should be OTA and not FAST: %+v", res.Opportunities[2])
+	}
+	if res.AutoScheduled != 2 || len(scheduled) != 2 {
+		t.Fatalf("expected max_per_scan=2 auto-scheduled, got res=%d actual=%d", res.AutoScheduled, len(scheduled))
+	}
+
+	// Cancelling an auto-scheduled job dismisses its opportunity key so it won't re-schedule.
+	firstJobID := res.Opportunities[0].JobID
+	firstKey := res.Opportunities[0].Key
+	m.NoteJobCancelled(firstJobID)
+	if !m.state.isDismissed(firstKey) {
+		t.Fatalf("expected cancelled auto job %q to dismiss key %q", firstJobID, firstKey)
+	}
+}

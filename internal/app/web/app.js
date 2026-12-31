@@ -133,9 +133,21 @@
     const schedulePanel = document.getElementById('panel-schedule');
     const passesPanel = document.getElementById('panel-passes');
     const recordingsPanel = document.getElementById('panel-recordings');
+    const opportunitiesPanel = document.getElementById('panel-opportunities');
     const searchForm = document.getElementById('search-form');
     const searchInput = document.getElementById('search-input');
     const searchResults = document.getElementById('search-results');
+
+    let oppPollTimer = null;
+    let oppFilter = { kind: 'all', media: 'all', source: 'all' };
+    let lastOppData = null;
+
+    function stopOppPoll() {
+      if (oppPollTimer) {
+        clearTimeout(oppPollTimer);
+        oppPollTimer = null;
+      }
+    }
 
     document.querySelectorAll('.tab').forEach(function (tab) {
       tab.addEventListener('click', function () {
@@ -148,8 +160,11 @@
         schedulePanel.classList.toggle('hidden', name !== 'schedule');
         passesPanel.classList.toggle('hidden', name !== 'passes');
         recordingsPanel.classList.toggle('hidden', name !== 'recordings');
+        opportunitiesPanel.classList.toggle('hidden', name !== 'opportunities');
         document.getElementById('panel-search').classList.toggle('hidden', name !== 'search');
+        stopOppPoll();
         if (name === 'recordings') loadRecordings();
+        if (name === 'opportunities') loadOpportunities();
       });
     });
 
@@ -428,6 +443,148 @@
         card.appendChild(row);
       });
       recordingsPanel.appendChild(card);
+    }
+
+    function loadOpportunities() {
+      rpc('opportunities').then(function (data) {
+        lastOppData = data;
+        renderOpportunities(data);
+        stopOppPoll();
+        if (data.running && !opportunitiesPanel.classList.contains('hidden')) {
+          oppPollTimer = setTimeout(loadOpportunities, 2000);
+        }
+      }).catch(function (err) {
+        opportunitiesPanel.replaceChildren(el('div', 'empty', err.message));
+      });
+    }
+
+    function renderFilterPills(groupKey, options) {
+      const wrap = el('div', 'filter-group');
+      options.forEach(function (opt) {
+        const b = el('button', 'pill' + (oppFilter[groupKey] === opt[0] ? ' active' : ''), opt[1]);
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          oppFilter[groupKey] = opt[0];
+          if (lastOppData) renderOpportunities(lastOppData);
+        });
+        wrap.appendChild(b);
+      });
+      return wrap;
+    }
+
+    function renderOpportunities(data) {
+      opportunitiesPanel.replaceChildren();
+
+      const summary = el('div', 'filter-bar');
+      const info = el('div', 'row-sub');
+      const modeLabel = (data.auto_record_mode || 'off').replace(/_/g, ' ');
+      if (data.running) {
+        info.textContent = 'Scanning library against Channels DVR guide...';
+      } else if (data.scanned_at) {
+        const when = new Date(data.scanned_at * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+        info.textContent = 'Last scan ' + when + ' (' + (data.duration_ms || 0) + 'ms) · ' + (data.missing_count || 0) + ' missing · ' + (data.upgrade_count || 0) + ' upgrades · ' + (data.devices_scanned || 0) + ' lineups · Auto-record: ' + modeLabel;
+      } else {
+        info.textContent = 'No scan run yet · Auto-record: ' + modeLabel;
+      }
+      summary.appendChild(info);
+
+      if (data.is_owner) {
+        const scanBtn = el('button', 'btn primary', data.running ? 'Scanning...' : 'Scan Now');
+        scanBtn.type = 'button';
+        scanBtn.disabled = !!data.running;
+        scanBtn.addEventListener('click', function () {
+          scanBtn.disabled = true;
+          act('scan_opportunities', {}).then(function (r) {
+            if (r.ok) { toast(r.message || 'Scan started', 'ok'); loadOpportunities(); }
+            else toast(r.error || 'Could not start scan', 'error');
+          });
+        });
+        summary.appendChild(scanBtn);
+      }
+      opportunitiesPanel.appendChild(summary);
+
+      if (data.error) {
+        const errBox = el('div', 'banner');
+        errBox.appendChild(el('div', 'row-title', 'Scan error'));
+        errBox.appendChild(el('div', 'row-sub', data.error));
+        opportunitiesPanel.appendChild(errBox);
+      }
+
+      const filters = el('div', 'filter-bar');
+      filters.appendChild(renderFilterPills('kind', [['all', 'All'], ['missing', 'Missing'], ['upgrade', 'Upgrades']]));
+      filters.appendChild(renderFilterPills('media', [['all', 'All Media'], ['movie', 'Movies'], ['show', 'TV']]));
+      filters.appendChild(renderFilterPills('source', [['all', 'All Sources'], ['nonfast', 'Non-FAST'], ['fast', 'FAST']]));
+      opportunitiesPanel.appendChild(filters);
+
+      const items = (data.opportunities || []).filter(function (o) {
+        if (o.dismissed) return false;
+        if (oppFilter.kind !== 'all' && o.kind !== oppFilter.kind) return false;
+        if (oppFilter.media !== 'all' && o.media_kind !== oppFilter.media) return false;
+        if (oppFilter.source === 'fast' && !o.is_fast) return false;
+        if (oppFilter.source === 'nonfast' && o.is_fast) return false;
+        return true;
+      });
+
+      if (items.length === 0) {
+        opportunitiesPanel.appendChild(el('div', 'empty', data.running ? 'Scanning guide data...' : 'No matching opportunities found in the next ' + (data.window_hours || 48) + ' hours.'));
+        return;
+      }
+
+      const card = el('div', 'card');
+      items.forEach(function (o) {
+        const row = el('div', 'row');
+        const main = el('div', 'row-main');
+        let heading = o.title_name;
+        if (o.media_kind === 'movie' && o.year) heading += ' (' + o.year + ')';
+        else if (o.season || o.episode) heading += ' S' + String(o.season).padStart(2, '0') + 'E' + String(o.episode).padStart(2, '0');
+        const tl = el('div', 'row-title', heading);
+        const badges = el('span', 'badges');
+        badges.appendChild(makeBadge(o.kind === 'upgrade' ? 'UPGRADE' : 'MISSING', o.kind === 'upgrade' ? 'good' : 'warn'));
+        if (o.scheduled) badges.appendChild(makeBadge(o.auto_scheduled ? 'AUTO REC' : 'REC', 'rec'));
+        if (o.kind === 'upgrade' && o.current_quality) badges.appendChild(makeBadge(o.current_quality + ' → ' + o.broadcast_label));
+        else if (o.broadcast_label) badges.appendChild(makeBadge(o.broadcast_label));
+        if (o.source_badge) badges.appendChild(makeBadge(o.source_badge));
+        if (!o.high_confidence) badges.appendChild(makeBadge('CHECK YEAR', 'warn'));
+        tl.appendChild(badges);
+        main.appendChild(tl);
+
+        const sub = [fmtDay(o.time) + ', ' + fmtTime(o.time, o.duration), 'Ch ' + o.channel];
+        if (o.episode_title) sub.push(o.episode_title);
+        main.appendChild(el('div', 'row-sub', sub.join(' · ')));
+        row.appendChild(main);
+
+        if (data.is_owner && !o.scheduled) {
+          const actions = el('div', 'actions');
+          const recBtn = el('button', 'btn primary', o.kind === 'upgrade' ? 'Record Upgrade' : 'Record');
+          recBtn.type = 'button';
+          recBtn.addEventListener('click', function () {
+            recBtn.disabled = true;
+            act('record_opportunity', {
+              ref: o.airing_ref,
+              key: o.key,
+              title_id: o.title_id,
+              slot_id: o.slot_id || 0,
+              season: o.season || 0,
+              episode: o.episode || 0,
+              is_upgrade: o.kind === 'upgrade'
+            }).then(function (r) {
+              if (r.ok) { toast(r.message || 'Scheduled recording', 'ok'); load(); loadOpportunities(); }
+              else toast(r.error || 'Could not schedule', 'error');
+            }).finally(function () { recBtn.disabled = false; });
+          });
+          actions.appendChild(recBtn);
+
+          const disBtn = el('button', 'btn', 'Dismiss');
+          disBtn.type = 'button';
+          disBtn.addEventListener('click', function () {
+            act('dismiss_opportunity', { key: o.key }).then(function () { loadOpportunities(); });
+          });
+          actions.appendChild(disBtn);
+          row.appendChild(actions);
+        }
+        card.appendChild(row);
+      });
+      opportunitiesPanel.appendChild(card);
     }
 
     function doSearch() {

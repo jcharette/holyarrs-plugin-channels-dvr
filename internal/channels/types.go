@@ -40,6 +40,22 @@ type DVRInfo struct {
 // Lineups maps lineup/device ID (e.g. "10C06D6C", "M3U-Tunarr") to EPG source name.
 type Lineups map[string]string
 
+// Device describes a tuner/source lineup returned by GET /devices.
+type Device struct {
+	DeviceID     string `json:"DeviceID"`
+	FriendlyName string `json:"FriendlyName"`
+}
+
+// GuideChannelEntry is one channel block returned by GET /devices/{id}/guide.
+type GuideChannelEntry struct {
+	Channel struct {
+		Number  string `json:"Number"`
+		Name    string `json:"Name"`
+		Station string `json:"Station"`
+	} `json:"Channel"`
+	Airings []Airing `json:"Airings"`
+}
+
 // GuideGroup is one entry returned by GET /dvr/guide/search/groups.
 type GuideGroup struct {
 	ID         string   `json:"ID"`

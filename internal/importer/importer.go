@@ -51,7 +51,14 @@ type Manager struct {
 	log   *slog.Logger
 	now   func() time.Time
 
-	syncMu sync.Mutex
+	syncMu       sync.Mutex
+	upgradeCheck func(jobID string) bool
+}
+
+// SetUpgradeCheck registers a callback that reports whether a Channels DVR
+// job ID was scheduled as an upgrade so finished recordings can replace lower-quality files.
+func (m *Manager) SetUpgradeCheck(fn func(jobID string) bool) {
+	m.upgradeCheck = fn
 }
 
 // NewManager constructs an import Manager.
@@ -164,11 +171,35 @@ func (m *Manager) Sync(ctx context.Context) {
 		rec.Episode = f.Airing.EpisodeNumber
 		rec.SlotID = slotID
 
+		replace := false
 		if hasFile {
-			rec.Status = StatusSkippedExisting
-			rec.Error = ""
-			m.state.put(rec)
-			continue
+			if f.JobID != "" && m.upgradeCheck != nil && m.upgradeCheck(f.JobID) {
+				if !m.cfg.AutoImportEnabled {
+					rec.Status = StatusReady
+					rec.Error = "Upgrade ready to replace existing copy"
+					m.state.put(rec)
+					continue
+				}
+				if match.IsFASTSource(f.Airing) {
+					rec.Status = StatusSkippedExisting
+					rec.Error = "FAST broadcast refused as upgrade replacement"
+					m.state.put(rec)
+					continue
+				}
+				okUpgrade, reason := m.verifyUpgradeSafe(ctx, matched, f)
+				if !okUpgrade {
+					rec.Status = StatusSkippedExisting
+					rec.Error = reason
+					m.state.put(rec)
+					continue
+				}
+				replace = true
+			} else {
+				rec.Status = StatusSkippedExisting
+				rec.Error = ""
+				m.state.put(rec)
+				continue
+			}
 		}
 
 		if !m.cfg.AutoImportEnabled {
@@ -178,7 +209,7 @@ func (m *Manager) Sync(ctx context.Context) {
 			continue
 		}
 
-		item := buildImportItem(fullPath, matched, slotID, f.Airing.SeasonNumber, f.Airing.EpisodeNumber, false)
+		item := buildImportItem(fullPath, matched, slotID, f.Airing.SeasonNumber, f.Airing.EpisodeNumber, replace)
 		res, err := m.ha.ManualImport(ctx, []holyarrs.ManualImportItem{item})
 		if err != nil {
 			rec.Status = StatusFailed
@@ -438,6 +469,56 @@ func (m *Manager) findLibraryMatch(ctx context.Context, f channels.DVRFile, cat 
 		return holyarrs.TitleSummary{}, 0, false, errors.New("episode not found in Library")
 	}
 	return picked, slotID, hasFile, nil
+}
+
+func (m *Manager) verifyUpgradeSafe(ctx context.Context, matched holyarrs.TitleSummary, f channels.DVRFile) (bool, string) {
+	est := match.EstimateQuality(f.Airing)
+	if strings.ToLower(matched.Kind) == "movie" {
+		copies, err := m.ha.GetTitleCopies(ctx, matched.ID)
+		if err != nil {
+			return false, "could not verify existing copy: " + err.Error()
+		}
+		var best *holyarrs.CopyFile
+		for i := range copies.Files {
+			cf := &copies.Files[i]
+			if cf.State != "present" {
+				continue
+			}
+			if best == nil || cf.Quality.Resolution >= best.Quality.Resolution {
+				best = cf
+			}
+		}
+		if best == nil {
+			return true, ""
+		}
+		if best.Protected {
+			return false, "existing copy is protected"
+		}
+		if !match.LikelyUpgrade(best.Quality.Resolution, best.Quality.Source, est) {
+			return false, "broadcast does not beat existing copy"
+		}
+		return true, ""
+	}
+	eps, err := m.ha.GetTitleEpisodesWithFiles(ctx, matched.ID)
+	if err != nil {
+		return false, "could not verify existing episode copy: " + err.Error()
+	}
+	for _, ep := range eps {
+		if ep.Season == f.Airing.SeasonNumber && ep.Episode == f.Airing.EpisodeNumber {
+			if len(ep.Slots) == 0 || ep.Slots[0].File == nil {
+				return true, ""
+			}
+			sl := ep.Slots[0]
+			if sl.GoodEnough || sl.File.Protected {
+				return false, "existing episode copy is protected or marked good enough"
+			}
+			if !match.LikelyUpgrade(sl.File.Quality.Resolution, sl.File.Quality.Source, est) {
+				return false, "broadcast does not beat existing episode copy"
+			}
+			return true, ""
+		}
+	}
+	return false, "episode not found while verifying upgrade"
 }
 
 func (m *Manager) movieMainSlot(ctx context.Context, titleID int64) int64 {

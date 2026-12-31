@@ -297,3 +297,35 @@ func TestRPCSearchFiltersPlaceholdersAndRanksTitleMatches(t *testing.T) {
 		t.Fatalf("third result = %q, want Sports Desk", res.Airings[2].Title)
 	}
 }
+
+func TestRPCOpportunitiesPermissionsAndDismiss(t *testing.T) {
+	a := New(config.Config{
+		ChannelsURL:     "http://127.0.0.1:8089",
+		ExcludeSources:  []string{"M3U-Tunarr"},
+		ScanWindowHours: 48,
+		AutoRecordMode:  config.AutoRecordOff,
+	}, nil)
+	ctx := context.Background()
+	owner := &holyarrs.Viewer{ID: 1, Owner: true}
+	member := &holyarrs.Viewer{ID: 2, Owner: false}
+	ownerNonce := a.nonces.issue(owner.ID)
+	memberNonce := a.nonces.issue(member.ID)
+
+	ans, ok := a.handleRPC(ctx, "rpc/opportunities/cb1.js", member)
+	if !ok || ans.Status != 200 || !strings.Contains(string(ans.Body), `"window_hours":48`) {
+		t.Fatalf("unexpected opportunities response: ok=%v status=%d body=%s", ok, ans.Status, string(ans.Body))
+	}
+
+	// Non-owner cannot trigger scan or dismiss.
+	p := base64.RawURLEncoding.EncodeToString([]byte(`{"key":"movie:1"}`))
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+memberNonce+"/dismiss_opportunity/"+p+"/cb2.js", member)
+	if !strings.Contains(string(ans.Body), "owner permission required") {
+		t.Fatalf("expected owner rejection, got %s", string(ans.Body))
+	}
+
+	// Owner can dismiss an opportunity key.
+	ans, _ = a.handleRPC(ctx, "rpc/act/"+ownerNonce+"/dismiss_opportunity/"+p+"/cb3.js", owner)
+	if !strings.Contains(string(ans.Body), `"ok":true`) {
+		t.Fatalf("expected ok for dismiss_opportunity, got %s", string(ans.Body))
+	}
+}

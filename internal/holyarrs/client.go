@@ -252,6 +252,10 @@ func (c *Client) newReq(ctx context.Context, method, path string, body io.Reader
 }
 
 func (c *Client) doJSON(ctx context.Context, client *http.Client, method, path string, body any, dst any) error {
+	return c.doJSONLimit(ctx, client, method, path, maxRespBytes, body, dst)
+}
+
+func (c *Client) doJSONLimit(ctx context.Context, client *http.Client, method, path string, limit int64, body any, dst any) error {
 	var reader io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -269,7 +273,7 @@ func (c *Client) doJSON(ctx context.Context, client *http.Client, method, path s
 		return err
 	}
 	defer resp.Body.Close()
-	data, err := readLimited(resp.Body, maxRespBytes)
+	data, err := readLimited(resp.Body, limit)
 	if err != nil {
 		return err
 	}

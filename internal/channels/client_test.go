@@ -137,3 +137,57 @@ func TestSearchTitleAiringsUsesGroupsAndCachesRefs(t *testing.T) {
 		t.Fatal("expected group-fetched airing ref to be cached")
 	}
 }
+
+func TestDevicesAndStreamDeviceGuide(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/devices":
+			_ = json.NewEncoder(w).Encode([]Device{
+				{DeviceID: "M3U-FastChannels Pluto TV US", FriendlyName: "Pluto"},
+			})
+		case "/devices/M3U-FastChannels Pluto TV US/guide":
+			gotPath = r.URL.EscapedPath() + "?" + r.URL.RawQuery
+			_ = json.NewEncoder(w).Encode([]GuideChannelEntry{
+				{
+					Channel: struct {
+						Number  string `json:"Number"`
+						Name    string `json:"Name"`
+						Station string `json:"Station"`
+					}{Number: "2001", Name: "Movies"},
+					Airings: []Airing{
+						{Title: "First Movie", Time: 1700000000, Duration: 7200},
+						{Title: "Second Movie", Time: 1700007200, Duration: 7200},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL)
+	devs, err := c.Devices(context.Background())
+	if err != nil || len(devs) != 1 || devs[0].DeviceID != "M3U-FastChannels Pluto TV US" {
+		t.Fatalf("Devices() = %+v, err=%v", devs, err)
+	}
+
+	var got []Airing
+	err = c.StreamDeviceGuide(context.Background(), devs[0].DeviceID, 86400, func(a Airing) bool {
+		got = append(got, a)
+		return len(got) < 1 // stop early after first airing
+	})
+	if err != nil {
+		t.Fatalf("StreamDeviceGuide() err=%v", err)
+	}
+	if !strings.Contains(gotPath, "M3U-FastChannels%20Pluto%20TV%20US/guide?duration=86400") {
+		t.Fatalf("unexpected escaped guide path: %q", gotPath)
+	}
+	if len(got) != 1 || got[0].Channel != "2001" || got[0].Title != "First Movie" {
+		t.Fatalf("unexpected streamed airings: %+v", got)
+	}
+	if err := c.StreamDeviceGuide(context.Background(), "../bad", 3600, func(Airing) bool { return true }); err == nil {
+		t.Fatal("expected traversal rejection")
+	}
+}

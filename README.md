@@ -13,6 +13,11 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
   - Unmatched or ambiguous recordings land in the **Recordings** inbox with an inline Library title picker.
 - **Slice 2b — Native HolyArrs Quality Rules Integration:**
   - Declares custom download type `channels-dvr` with `sources.releases` (Torznab XML feed of upcoming airings within `dvr_window_hours`) and `sources.downloader` (`queued` while waiting to air → `downloading` during recording/Comskip → `finished` with verified `ContentPath`).
+- **Slice 3 — Whole-Library Scanner & Opportunities:**
+  - Streams each non-excluded Channels DVR lineup guide within `scan_window_hours` (default `48h`) and matches upcoming broadcasts against your HolyArrs Movie and TV library every 4 hours (or on demand via **Scan Now**).
+  - Surfaces missing titles/episodes (including FAST lineups, clearly badged) and non-FAST quality upgrades in the **Opportunities** tab with filters and 1-click **Record** / **Dismiss** actions.
+  - Supports guarded auto-recording (`auto_record_mode`: `off` / `missing` / `missing_and_upgrades`, capped by `auto_record_max_per_scan` and `auto_record_max_pending`), with cancelled auto jobs automatically suppressed from re-scheduling.
+  - Tracked upgrade recordings re-verify quality, protection, and non-FAST source checks before replacing an existing copy on auto-import.
 
 ## Build & Developer Mode Install
 ```bash

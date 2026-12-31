@@ -175,3 +175,118 @@ func TestAutoImportComskipGateAndExistingGuard(t *testing.T) {
 		t.Fatalf("f-new status = %q, want imported", r.Status)
 	}
 }
+
+func TestTrackedUpgradeAutoImportSafetyChecks(t *testing.T) {
+	dvrRoot := t.TempDir()
+	for _, rel := range []string{"Movies/UpgradeOK.mpg", "Movies/Protected.mpg"} {
+		full := filepath.Join(dvrRoot, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("mpegdata"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var imported []holyarrs.ManualImportItem
+	dvrFiles := []channels.DVRFile{
+		{
+			ID:                     "f-up",
+			JobID:                  "job-up",
+			Path:                   "Movies/UpgradeOK.mpg",
+			Completed:              true,
+			Processed:              true,
+			CommercialDetectSource: "enhancedv2",
+			Airing:                 channels.Airing{Source: "tms", Channel: "5.1", Title: "Upgrade OK (2020)", ReleaseYear: 2020, Categories: []string{"Movie"}, Tags: []string{"HD", "1080i"}},
+		},
+		{
+			ID:                     "f-prot",
+			JobID:                  "job-prot",
+			Path:                   "Movies/Protected.mpg",
+			Completed:              true,
+			Processed:              true,
+			CommercialDetectSource: "enhancedv2",
+			Airing:                 channels.Airing{Source: "tms", Channel: "5.1", Title: "Protected (2020)", ReleaseYear: 2020, Categories: []string{"Movie"}, Tags: []string{"HD", "1080i"}},
+		},
+	}
+
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case "/dvr":
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+		case "/dvr/lineups":
+			_ = json.NewEncoder(w).Encode(channels.Lineups{})
+		case "/dvr/jobs":
+			_ = json.NewEncoder(w).Encode([]channels.Job{})
+		case "/dvr/rules":
+			_ = json.NewEncoder(w).Encode([]channels.Rule{})
+		case "/dvr/files":
+			_ = json.NewEncoder(w).Encode(dvrFiles)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer dvrSrv.Close()
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/search":
+			if r.URL.Query().Get("q") == "Upgrade OK (2020)" {
+				_ = json.NewEncoder(w).Encode(map[string]any{"titles": []map[string]any{{"id": 100, "kind": "movie", "name": "Upgrade OK", "year": 2020}}})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]any{"titles": []map[string]any{{"id": 200, "kind": "movie", "name": "Protected", "year": 2020}}})
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/100/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{
+				Files:    []holyarrs.CopyFile{{ID: 1, State: "present", Quality: holyarrs.TitleQuality{Resolution: 480, Source: "sdtv"}}},
+				Versions: []holyarrs.CopyVersion{{ID: 1, IsMain: true, SlotID: 1001}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/titles/200/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{
+				Files:    []holyarrs.CopyFile{{ID: 2, Protected: true, State: "present", Quality: holyarrs.TitleQuality{Resolution: 480, Source: "sdtv"}}},
+				Versions: []holyarrs.CopyVersion{{ID: 2, IsMain: true, SlotID: 2002}},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/manual-import":
+			var body struct {
+				Items []holyarrs.ManualImportItem `json:"items"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			imported = append(imported, body.Items...)
+			_ = json.NewEncoder(w).Encode(holyarrs.ManualImportResponse{
+				Placed:  len(body.Items),
+				Results: []holyarrs.ManualImportResult{{Path: body.Items[0].Path, Outcome: "placed", Target: "Movies/Upgrade OK (2020)/Upgrade OK.mpg"}},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer haSrv.Close()
+
+	cfg := config.Config{
+		HolyArrsTarget:    haSrv.URL,
+		HolyArrsToken:     "tok",
+		DVRFolder:         dvrRoot,
+		ChannelsURL:       dvrSrv.URL,
+		AutoImportEnabled: true,
+		WaitForComskip:    true,
+		ComskipTimeoutMin: 30,
+	}
+	cache := channels.NewCache(channels.NewClient(dvrSrv.URL))
+	cache.Refresh(context.Background())
+
+	m := NewManager(cfg, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	m.SetUpgradeCheck(func(jobID string) bool { return jobID == "job-up" || jobID == "job-prot" })
+	m.Sync(context.Background())
+
+	if len(imported) != 1 || !imported[0].Replace || imported[0].SlotID != 1001 {
+		t.Fatalf("expected single replace=true import for f-up, got %+v", imported)
+	}
+	if r, _ := m.state.get("f-up"); r.Status != StatusImported {
+		t.Fatalf("f-up status = %q, want imported", r.Status)
+	}
+	if r, _ := m.state.get("f-prot"); r.Status != StatusSkippedExisting {
+		t.Fatalf("f-prot status = %q, want skipped_existing", r.Status)
+	}
+}
