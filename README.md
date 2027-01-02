@@ -106,7 +106,7 @@ chmod +x "${CONFIG_DIR}/plugins/_dev/channels-dvr/plugin"
 #### Auto-import finished recordings (post-Comskip)
 
 1. Mount your Channels DVR recordings folder read-only into HolyArrs (e.g. `/data/dvr`).
-2. Add that same path under HolyArrs **Settings › Libraries** (Import Folders).
+2. Add that same path under HolyArrs **Settings › Libraries → Extra import folders** (not **Watched folders**, so HolyArrs waits for Comskip and skips sports).
 3. On **Add-ons → Plugins → Channels DVR**, open the **Choices** tab. Optional folders stay folded behind **`+ Add folder`** — click **`+ Add folder`**, pick **`Other path`** for **`dvr (read only)`**, enter `/data/dvr`, and click **Save**.
 4. Click **Settings**, enable **Auto-import finished recordings**, and click **Save**.
 
