@@ -1,7 +1,7 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "author": "jcharette",
   "developers": [
     "jcharette"
@@ -21,7 +21,7 @@
     "Optionally grant the read-only dvr folder and enable auto-import to copy finished recordings after Comskip.",
     "Optionally add a channels-dvr Indexer and Downloader to expose upcoming airings to Quality Rules."
   ],
-  "whats_new": "Release 1.0.4: skip Channels DVR hidden and disabled channels in guide scanning and matching; add a per-channel failure cooldown so auto-recording fails over to healthy alternate channels; surface corrupted recordings in the Recordings tab and move plugin-scheduled, non-favorited, non-sports corrupted recordings to Trash when auto-cleanup is enabled.",
+  "whats_new": "Release 1.0.5: skip hidden/disabled Channels DVR channels, cool down recently failed channels so auto-record fails over to healthy sources, and surface/auto-trash corrupted auto-scheduled recordings.",
   "min_app_version": "1.4.26",
   "download_types": [
     "channels-dvr"

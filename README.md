@@ -45,12 +45,12 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
 
 #### Option A (Recommended): Download a prebuilt release
 
-Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.4) and verify its checksum:
+Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.5) and verify its checksum:
 
 ```bash
 # Pick your platform: linux-amd64, linux-arm64, or linux-arm-v7
 PLATFORM="linux-amd64"
-VERSION="1.0.4"
+VERSION="1.0.5"
 CONFIG_DIR="/path/to/holyarrs/config"   # inside Docker this is /config
 
 curl -fsSLO "https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/download/${VERSION}/channels-dvr-${VERSION}-${PLATFORM}.tar.gz"
