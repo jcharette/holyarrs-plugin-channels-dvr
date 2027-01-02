@@ -43,9 +43,12 @@ type BriefTitle struct {
 
 // CopyVersion is a simplified version returned by GET /api/v1/titles/{id}/copies.
 type CopyVersion struct {
-	ID     int64 `json:"id"`
-	IsMain bool  `json:"is_main"`
-	SlotID int64 `json:"slot_id"`
+	ID           int64 `json:"id"`
+	IsMain       bool  `json:"is_main"`
+	Main         bool  `json:"main"`
+	SlotID       int64 `json:"slot_id"`
+	KeepUpToDate *bool `json:"keep_up_to_date,omitempty"`
+	LookOnly     bool  `json:"look_only,omitempty"`
 }
 
 // TitleCopies is the response of GET /api/v1/titles/{id}/copies.
@@ -56,13 +59,14 @@ type TitleCopies struct {
 
 // EpisodeSlot describes a version slot inside GET /api/v1/titles/{id}/episodes.
 type EpisodeSlot struct {
-	ID          int64     `json:"id"`
-	VersionID   int64     `json:"version_id"`
-	State       string    `json:"state"`
-	FileID      *int64    `json:"file_id"`
-	FileMissing bool      `json:"file_missing"`
-	GoodEnough  bool      `json:"good_enough"`
-	File        *CopyFile `json:"file,omitempty"`
+	ID           int64     `json:"id"`
+	VersionID    int64     `json:"version_id"`
+	State        string    `json:"state"`
+	FileID       *int64    `json:"file_id"`
+	FileMissing  bool      `json:"file_missing"`
+	GoodEnough   bool      `json:"good_enough"`
+	KeepUpToDate *bool     `json:"keep_up_to_date,omitempty"`
+	File         *CopyFile `json:"file,omitempty"`
 }
 
 // EpisodeView is one episode returned by GET /api/v1/titles/{id}/episodes.

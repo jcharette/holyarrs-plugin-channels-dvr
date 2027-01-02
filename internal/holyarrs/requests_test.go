@@ -124,3 +124,34 @@ func TestManualImportClientTimeout(t *testing.T) {
 		t.Fatalf("imp.Timeout = %v, want >= 5m", c.imp.Timeout)
 	}
 }
+
+func TestGetTitleDecodesKeepUpToDate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/titles/1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "kind": "movie", "name": "Kept", "keep_up_to_date": true})
+		case "/api/v1/titles/2":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 2, "kind": "movie", "name": "Paused", "keep_up_to_date": false})
+		case "/api/v1/titles/3":
+			_ = json.NewEncoder(w).Encode(map[string]any{"title": map[string]any{"id": 3, "kind": "show", "name": "Nested", "keep_up_to_date": false}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "tok")
+	s1, err := c.GetTitle(context.Background(), 1)
+	if err != nil || s1.KeepUpToDate == nil || !*s1.KeepUpToDate {
+		t.Fatalf("title 1 = %+v err=%v, want keep_up_to_date=true", s1, err)
+	}
+	s2, err := c.GetTitle(context.Background(), 2)
+	if err != nil || s2.KeepUpToDate == nil || *s2.KeepUpToDate {
+		t.Fatalf("title 2 = %+v err=%v, want keep_up_to_date=false", s2, err)
+	}
+	s3, err := c.GetTitle(context.Background(), 3)
+	if err != nil || s3.KeepUpToDate == nil || *s3.KeepUpToDate {
+		t.Fatalf("title 3 = %+v err=%v, want keep_up_to_date=false", s3, err)
+	}
+}

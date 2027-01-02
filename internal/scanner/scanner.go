@@ -459,20 +459,40 @@ func (m *Manager) evalMovie(ctx context.Context, t holyarrs.BriefTitle, cands []
 	if err != nil {
 		return Opportunity{}, false
 	}
+	if sum.KeepUpToDate != nil && !*sum.KeepUpToDate {
+		return Opportunity{}, false
+	}
 	copies, err := m.ha.GetTitleCopies(ctx, t.ID)
 	if err != nil {
 		return Opportunity{}, false
 	}
 
-	var slotID int64
-	for _, v := range copies.Versions {
-		if v.IsMain && v.SlotID > 0 {
-			slotID = v.SlotID
+	var mainVer *holyarrs.CopyVersion
+	for i := range copies.Versions {
+		v := &copies.Versions[i]
+		if (v.IsMain || v.Main) && v.SlotID > 0 {
+			mainVer = v
 			break
 		}
 	}
-	if slotID == 0 && len(copies.Versions) > 0 {
-		slotID = copies.Versions[0].SlotID
+	if mainVer == nil {
+		for i := range copies.Versions {
+			v := &copies.Versions[i]
+			if v.IsMain || v.Main {
+				mainVer = v
+				break
+			}
+		}
+	}
+	if mainVer == nil && len(copies.Versions) > 0 {
+		mainVer = &copies.Versions[0]
+	}
+	var slotID int64
+	if mainVer != nil {
+		if mainVer.LookOnly || (mainVer.KeepUpToDate != nil && !*mainVer.KeepUpToDate) {
+			return Opportunity{}, false
+		}
+		slotID = mainVer.SlotID
 	}
 
 	var bestFile *holyarrs.CopyFile
@@ -563,7 +583,17 @@ func (m *Manager) evalMovie(ctx context.Context, t holyarrs.BriefTitle, cands []
 	}, true
 }
 
+func episodeSlotKept(ep holyarrs.EpisodeView, sl holyarrs.EpisodeSlot) bool {
+	if sl.KeepUpToDate != nil {
+		return *sl.KeepUpToDate
+	}
+	return ep.KeepUpToDate
+}
+
 func (m *Manager) evalShow(ctx context.Context, t holyarrs.BriefTitle, cands []candidateAiring, schedByKey, recordedByKey map[string]string) []Opportunity {
+	if sum, err := m.ha.GetTitle(ctx, t.ID); err == nil && sum.KeepUpToDate != nil && !*sum.KeepUpToDate {
+		return nil
+	}
 	eps, err := m.ha.GetTitleEpisodesWithFiles(ctx, t.ID)
 	if err != nil {
 		return nil
@@ -589,6 +619,9 @@ func (m *Manager) evalShow(ctx context.Context, t holyarrs.BriefTitle, cands []c
 			continue
 		}
 		sl := ep.Slots[0]
+		if !episodeSlotKept(ep, sl) {
+			continue
+		}
 		switch sl.State {
 		case "not_out_yet", "downloading", "importing", "removed", "rejected":
 			continue

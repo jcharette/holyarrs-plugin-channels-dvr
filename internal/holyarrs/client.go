@@ -80,10 +80,11 @@ type FeedAnswer struct {
 
 // TitleSummary holds the fields needed to match a HolyArrs library title.
 type TitleSummary struct {
-	ID   int64  `json:"id"`
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-	Year int    `json:"year"`
+	ID           int64  `json:"id"`
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	Year         int    `json:"year"`
+	KeepUpToDate *bool  `json:"keep_up_to_date,omitempty"`
 }
 
 type titleCacheEntry struct {
@@ -187,11 +188,12 @@ func (c *Client) GetTitle(ctx context.Context, titleID int64) (TitleSummary, err
 	c.mu.RUnlock()
 
 	var raw struct {
-		ID    int64  `json:"id"`
-		Kind  string `json:"kind"`
-		Name  string `json:"name"`
-		Title string `json:"title"`
-		Year  int    `json:"year"`
+		ID           int64  `json:"id"`
+		Kind         string `json:"kind"`
+		Name         string `json:"name"`
+		Title        string `json:"title"`
+		Year         int    `json:"year"`
+		KeepUpToDate *bool  `json:"keep_up_to_date"`
 		// Some HolyArrs title views nest core fields under "title".
 		Inner *struct {
 			ID   int64  `json:"id"`
@@ -207,10 +209,11 @@ func (c *Client) GetTitle(ctx context.Context, titleID int64) (TitleSummary, err
 	_ = json.Unmarshal(body, &raw)
 
 	sum := TitleSummary{
-		ID:   raw.ID,
-		Kind: raw.Kind,
-		Name: raw.Name,
-		Year: raw.Year,
+		ID:           raw.ID,
+		Kind:         raw.Kind,
+		Name:         raw.Name,
+		Year:         raw.Year,
+		KeepUpToDate: raw.KeepUpToDate,
 	}
 	if sum.Name == "" && raw.Title != "" {
 		sum.Name = raw.Title

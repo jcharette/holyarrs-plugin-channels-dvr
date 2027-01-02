@@ -11,6 +11,7 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
   - Adds a **Title page card** (`REC` / `AIRING` / `UPGRADE` badges) and a **More → Record via Channels DVR** action on movie, show, and episode pages with explicit disambiguation for multi-match titles.
 - **Whole-Library Scanner & Opportunities:**
   - Streams each non-excluded Channels DVR lineup guide within `scan_window_hours` (default `48h`) and matches upcoming broadcasts against your HolyArrs movie and TV library every 4 hours (or on demand via **Scan Now**).
+  - Follows HolyArrs's **Keep up to date** settings and skips unmonitored movies, look-only versions, shows, seasons, and episodes (including per-slot overrides).
   - Groups matches into 3 tiers (missing titles/episodes, non-FAST quality upgrades, and FAST-only options) with filters and 1-click **Record** / **Dismiss** actions.
   - Supports guarded auto-recording (`auto_record_mode`: `off`, `missing`, `missing_and_upgrades`) capped by `auto_record_max_per_scan` and `auto_record_max_pending`. Opportunities and guarded auto-record skip already-started/mid-airing broadcasts so partial episodes/movies are never auto-scheduled (Title pages and **Search Guide** still show live airings for manual recording). Cancelled auto jobs are suppressed from re-scheduling.
   - Tracked upgrade recordings re-verify quality, protection, and non-FAST source status before replacing an existing copy on auto-import.

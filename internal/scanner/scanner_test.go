@@ -177,7 +177,7 @@ func TestScanFindsMissingAndUpgradesAndRanksSources(t *testing.T) {
 		case "/api/v1/titles/5/episodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"episodes": []holyarrs.EpisodeView{
-					{ID: 50, Season: 2, Episode: 3, Slots: []holyarrs.EpisodeSlot{{ID: 501, State: "wanted"}}},
+					{ID: 50, Season: 2, Episode: 3, KeepUpToDate: true, Slots: []holyarrs.EpisodeSlot{{ID: 501, State: "wanted"}}},
 				},
 			})
 		default:
@@ -327,8 +327,8 @@ func TestScanSkipsMidAiringAndTagsTMSDeviceFAST(t *testing.T) {
 		case "/api/v1/titles/50/episodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"episodes": []holyarrs.EpisodeView{
-					{ID: 501, Season: 1, Episode: 1, Slots: []holyarrs.EpisodeSlot{{ID: 1, State: "wanted", FileMissing: true}}},
-					{ID: 502, Season: 1, Episode: 2, Slots: []holyarrs.EpisodeSlot{{ID: 2, State: "wanted", FileMissing: true}}},
+					{ID: 501, Season: 1, Episode: 1, KeepUpToDate: true, Slots: []holyarrs.EpisodeSlot{{ID: 1, State: "wanted", FileMissing: true}}},
+					{ID: 502, Season: 1, Episode: 2, KeepUpToDate: true, Slots: []holyarrs.EpisodeSlot{{ID: 2, State: "wanted", FileMissing: true}}},
 				},
 			})
 		default:
@@ -459,8 +459,8 @@ func TestScanSkipsHiddenChannelsAndFailsOverFromCoolingDownChannel(t *testing.T)
 		case "/api/v1/titles/77/episodes":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"episodes": []holyarrs.EpisodeView{
-					{ID: 704, Season: 4, Episode: 4, Slots: []holyarrs.EpisodeSlot{{ID: 4, State: "wanted", FileMissing: true}}},
-					{ID: 705, Season: 4, Episode: 5, Slots: []holyarrs.EpisodeSlot{{ID: 5, State: "wanted", FileMissing: true}}},
+					{ID: 704, Season: 4, Episode: 4, KeepUpToDate: true, Slots: []holyarrs.EpisodeSlot{{ID: 4, State: "wanted", FileMissing: true}}},
+					{ID: 705, Season: 4, Episode: 5, KeepUpToDate: true, Slots: []holyarrs.EpisodeSlot{{ID: 5, State: "wanted", FileMissing: true}}},
 				},
 			})
 		default:
@@ -499,5 +499,132 @@ func TestScanSkipsHiddenChannelsAndFailsOverFromCoolingDownChannel(t *testing.T)
 	}
 	if len(scheduled) != 1 || scheduled[0].Channels[0] != "5741" {
 		t.Fatalf("expected auto-schedule on ch 5741, got %+v", scheduled)
+	}
+}
+
+func TestScanRespectsKeepUpToDate(t *testing.T) {
+	boolPtr := func(v bool) *bool { return &v }
+	now := time.Date(2027, 1, 2, 16, 0, 0, 0, time.UTC)
+	var scheduled []channels.NewJobRequest
+
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case "/dvr":
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+		case "/devices":
+			_ = json.NewEncoder(w).Encode([]channels.Device{
+				{DeviceID: "10C06D6C", FriendlyName: "OTA", Channels: []channels.DeviceChannel{{GuideNumber: "5.1"}}},
+			})
+		case "/devices/10C06D6C/guide":
+			_ = json.NewEncoder(w).Encode([]channels.GuideChannelEntry{
+				{
+					Airings: []channels.Airing{
+						{Title: "Paused Movie", ReleaseYear: 2021, Categories: []string{"Movie"}, Source: "tms", Channel: "5.1", Time: now.Add(time.Hour).Unix(), Duration: 7200},
+						{Title: "Unkept Version Movie", ReleaseYear: 2022, Categories: []string{"Movie"}, Source: "tms", Channel: "5.1", Time: now.Add(2 * time.Hour).Unix(), Duration: 7200},
+						{Title: "Look Only Movie", ReleaseYear: 2023, Categories: []string{"Movie"}, Source: "tms", Channel: "5.1", Time: now.Add(3 * time.Hour).Unix(), Duration: 7200},
+						{Title: "Paused Show", SeasonNumber: 1, EpisodeNumber: 1, Categories: []string{"Episode"}, Source: "tms", Channel: "5.1", Time: now.Add(time.Hour).Unix(), Duration: 3600},
+						{Title: "Mixed Show", SeasonNumber: 1, EpisodeNumber: 1, Categories: []string{"Episode"}, Source: "tms", Channel: "5.1", Time: now.Add(time.Hour).Unix(), Duration: 3600},
+						{Title: "Mixed Show", SeasonNumber: 1, EpisodeNumber: 2, Categories: []string{"Episode"}, Source: "tms", Channel: "5.1", Time: now.Add(2 * time.Hour).Unix(), Duration: 3600},
+						{Title: "Mixed Show", SeasonNumber: 1, EpisodeNumber: 3, Categories: []string{"Episode"}, Source: "tms", Channel: "5.1", Time: now.Add(3 * time.Hour).Unix(), Duration: 3600},
+						{Title: "Mixed Show", SeasonNumber: 1, EpisodeNumber: 4, Categories: []string{"Episode"}, Source: "tms", Channel: "5.1", Time: now.Add(4 * time.Hour).Unix(), Duration: 3600},
+					},
+				},
+			})
+		case "/dvr/jobs/new":
+			var req channels.NewJobRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			scheduled = append(scheduled, req)
+			_ = json.NewEncoder(w).Encode(channels.Job{ID: fmt.Sprintf("j-%d", len(scheduled)), Name: req.Name, Time: req.Time, Duration: req.Duration, Airing: req.Airing})
+		default:
+			_ = json.NewEncoder(w).Encode([]any{})
+		}
+	}))
+	defer dvrSrv.Close()
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/titles":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"titles": []holyarrs.BriefTitle{
+					{ID: 1, Kind: "movie", Name: "Paused Movie", Slots: []holyarrs.BriefSlot{{State: "wanted"}}},
+					{ID: 2, Kind: "movie", Name: "Unkept Version Movie", Slots: []holyarrs.BriefSlot{{State: "wanted"}}},
+					{ID: 3, Kind: "movie", Name: "Look Only Movie", Slots: []holyarrs.BriefSlot{{State: "wanted"}}},
+					{ID: 4, Kind: "show", Name: "Paused Show"},
+					{ID: 5, Kind: "show", Name: "Mixed Show"},
+				},
+			})
+		case "/api/v1/titles/1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 1, "kind": "movie", "name": "Paused Movie", "year": 2021, "keep_up_to_date": false})
+		case "/api/v1/titles/2":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 2, "kind": "movie", "name": "Unkept Version Movie", "year": 2022, "keep_up_to_date": true})
+		case "/api/v1/titles/2/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{
+				Versions: []holyarrs.CopyVersion{{ID: 20, Main: true, SlotID: 21, KeepUpToDate: boolPtr(false)}},
+			})
+		case "/api/v1/titles/3":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 3, "kind": "movie", "name": "Look Only Movie", "year": 2023, "keep_up_to_date": true})
+		case "/api/v1/titles/3/copies":
+			_ = json.NewEncoder(w).Encode(holyarrs.TitleCopies{
+				Versions: []holyarrs.CopyVersion{{ID: 30, Main: true, SlotID: 31, KeepUpToDate: boolPtr(true), LookOnly: true}},
+			})
+		case "/api/v1/titles/4":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 4, "kind": "show", "name": "Paused Show", "keep_up_to_date": false})
+		case "/api/v1/titles/4/episodes":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"episodes": []holyarrs.EpisodeView{
+					{ID: 401, Season: 1, Episode: 1, KeepUpToDate: true, Slots: []holyarrs.EpisodeSlot{{ID: 41, State: "wanted"}}},
+				},
+			})
+		case "/api/v1/titles/5":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": 5, "kind": "show", "name": "Mixed Show", "keep_up_to_date": true})
+		case "/api/v1/titles/5/episodes":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"episodes": []holyarrs.EpisodeView{
+					{ID: 501, Season: 1, Episode: 1, KeepUpToDate: false, Slots: []holyarrs.EpisodeSlot{{ID: 51, State: "wanted"}}},
+					{ID: 502, Season: 1, Episode: 2, KeepUpToDate: true, Slots: []holyarrs.EpisodeSlot{{ID: 52, State: "wanted"}}},
+					{ID: 503, Season: 1, Episode: 3, KeepUpToDate: true, Slots: []holyarrs.EpisodeSlot{{ID: 53, State: "wanted", KeepUpToDate: boolPtr(false)}}},
+					{ID: 504, Season: 1, Episode: 4, KeepUpToDate: false, Slots: []holyarrs.EpisodeSlot{{ID: 54, State: "wanted", KeepUpToDate: boolPtr(true)}}},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer haSrv.Close()
+
+	cfg := config.Config{
+		ChannelsURL:          dvrSrv.URL,
+		HolyArrsTarget:       haSrv.URL,
+		HolyArrsToken:        "tok",
+		ScanWindowHours:      48,
+		AutoRecordMode:       config.AutoRecordMissingAndUpgrades,
+		AutoRecordMaxPerScan: 10,
+		AutoRecordMaxPending: 10,
+	}
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
+	cache.Refresh(context.Background())
+	ha := holyarrs.NewClient(haSrv.URL, "tok")
+	filter := match.NewSourceFilter(nil)
+
+	m := NewManager(cfg, dvr, cache, ha, filter, nil)
+	m.SetNow(func() time.Time { return now })
+
+	res := m.Scan(context.Background())
+	if res.Error != "" {
+		t.Fatalf("unexpected scan error: %s", res.Error)
+	}
+	if len(res.Opportunities) != 2 {
+		t.Fatalf("expected 2 kept opportunities (S1E2, S1E4), got %d: %+v", len(res.Opportunities), res.Opportunities)
+	}
+	if res.Opportunities[0].Episode != 2 || res.Opportunities[1].Episode != 4 {
+		t.Fatalf("unexpected episodes: %+v", res.Opportunities)
+	}
+	if res.AutoScheduled != 2 || len(scheduled) != 2 {
+		t.Fatalf("expected 2 auto-scheduled jobs, got res=%d actual=%d", res.AutoScheduled, len(scheduled))
 	}
 }
