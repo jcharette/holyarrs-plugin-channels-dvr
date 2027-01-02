@@ -874,7 +874,7 @@ func indexScheduled(snap channels.Snapshot, nowSec int64) (map[string]string, ma
 func indexRecorded(snap channels.Snapshot) map[string]string {
 	byKey := make(map[string]string, len(snap.Files))
 	for _, f := range snap.Files {
-		if f.Deleted || f.Corrupted {
+		if f.Deleted || f.IsPartial() {
 			continue
 		}
 		cat := match.AiringCategory(f.Airing)

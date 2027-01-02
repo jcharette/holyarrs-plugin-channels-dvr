@@ -249,7 +249,17 @@ func shouldSkipChecked(rec Record, exists bool, fp string, now time.Time, allowA
 	}
 }
 
-const corruptedErrorMsg = "Marked corrupted/partial by Channels DVR (skipped import)"
+const (
+	corruptedErrorMsg = "Marked corrupted/partial by Channels DVR (skipped import)"
+	cancelledErrorMsg = "Cancelled mid-recording in Channels DVR (skipped import)"
+)
+
+func partialErrorMsg(f channels.DVRFile) string {
+	if f.Cancelled && !f.Corrupted {
+		return cancelledErrorMsg
+	}
+	return corruptedErrorMsg
+}
 
 func (m *Manager) syncFiles(ctx context.Context, snap channels.Snapshot, now time.Time, allowLookup, allowAutoImport bool) {
 	defer m.state.flush()
@@ -264,11 +274,12 @@ func (m *Manager) syncFiles(ctx context.Context, snap channels.Snapshot, now tim
 		}
 		rec, exists := m.state.get(f.ID)
 		fp := recordingFingerprint(f)
-		if f.Corrupted {
-			if !exists || rec.Status != StatusCorrupted || rec.Error != corruptedErrorMsg || rec.Fingerprint != fp {
+		if f.IsPartial() {
+			msg := partialErrorMsg(f)
+			if !exists || rec.Status != StatusCorrupted || rec.Error != msg || rec.Fingerprint != fp {
 				rec.FileID = f.ID
 				rec.Status = StatusCorrupted
-				rec.Error = corruptedErrorMsg
+				rec.Error = msg
 				rec.Fingerprint = fp
 				rec.UpdatedAt = now
 				if rec.FirstCompletedAt.IsZero() {
@@ -451,8 +462,8 @@ func (m *Manager) ManualTrigger(ctx context.Context, fileID string, titleID int6
 	if target == nil {
 		return Record{}, errors.New("recording not found in Channels DVR")
 	}
-	if target.Deleted || target.Corrupted {
-		return Record{}, errors.New("recording is deleted or corrupted")
+	if target.Deleted || target.IsPartial() {
+		return Record{}, errors.New("recording is deleted, cancelled, or corrupted")
 	}
 	fullPath, _, err := SafeFilePath(m.cfg.DVRFolder, target.Path)
 	if err != nil {
@@ -700,7 +711,7 @@ func (m *Manager) syncWatchedAndCleanup(ctx context.Context, snap channels.Snaps
 		if f.ID == "" || f.Deleted || !f.Completed {
 			continue
 		}
-		if f.Corrupted {
+		if f.IsPartial() {
 			if m.cfg.AutoCleanupMode != "" && m.cfg.AutoCleanupMode != config.AutoCleanupOff &&
 				cleanups < maxCleanupsPerSync &&
 				!f.Favorited &&
@@ -715,7 +726,7 @@ func (m *Manager) syncWatchedAndCleanup(ctx context.Context, snap channels.Snaps
 					} else {
 						rec.FileID = f.ID
 						rec.Status = StatusCorrupted
-						rec.Error = corruptedErrorMsg
+						rec.Error = partialErrorMsg(f)
 						rec.CleanedUpAt = now
 						rec.UpdatedAt = now
 						m.state.put(rec)
@@ -831,10 +842,10 @@ func (m *Manager) List() []RecordingView {
 		rec, ok := m.state.get(f.ID)
 		status := StatusWaitingComskip
 		recErr := rec.Error
-		if f.Corrupted {
+		if f.IsPartial() {
 			status = StatusCorrupted
 			if recErr == "" {
-				recErr = corruptedErrorMsg
+				recErr = partialErrorMsg(f)
 			}
 		} else if ok {
 			status = rec.Status

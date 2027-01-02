@@ -187,7 +187,7 @@ func (f *SourceFilter) NoteJobs(jobs []channels.Job, files []channels.DVRFile, n
 	}
 
 	for _, fl := range files {
-		if !fl.Completed || fl.Corrupted || fl.Deleted {
+		if !fl.Completed || fl.IsPartial() || fl.Deleted {
 			continue
 		}
 		var doneSec int64

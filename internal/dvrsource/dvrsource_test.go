@@ -186,6 +186,14 @@ func TestDownloaderLifecycleQueuedToFinished(t *testing.T) {
 		t.Fatalf("expected ms UpdatedAt timeout to finish, got %+v err=%s", j, errMsg)
 	}
 
+	// Cancelled mid-recording reports failed even when Completed is also true.
+	files = []channels.DVRFile{{ID: "f1", JobID: "job1", Path: recRel, Completed: true, Cancelled: true, Processed: true, UpdatedAt: now.UnixMilli()}}
+	cache.Refresh(context.Background())
+	j, errMsg = h.HandleDownloaderOp(context.Background(), "get", getRaw)
+	if errMsg != "" || j.(DownloadJob).State != "failed" {
+		t.Fatalf("expected cancelled recording to fail, got %+v err=%s", j, errMsg)
+	}
+
 	// Removing after recording refuses file deletion.
 	remRaw, _ := json.Marshal(map[string]any{"id": id, "delete_files": true})
 	now = now.Add(3 * time.Hour)

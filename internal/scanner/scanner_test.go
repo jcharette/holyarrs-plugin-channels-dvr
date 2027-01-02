@@ -628,3 +628,28 @@ func TestScanRespectsKeepUpToDate(t *testing.T) {
 		t.Fatalf("expected 2 auto-scheduled jobs, got res=%d actual=%d", res.AutoScheduled, len(scheduled))
 	}
 }
+
+func TestIndexRecordedIgnoresCancelled(t *testing.T) {
+	snap := channels.Snapshot{
+		Files: []channels.DVRFile{
+			{
+				ID:        "f-cancel",
+				Completed: true,
+				Cancelled: true,
+				Airing:    channels.Airing{Title: "SVU", SeasonNumber: 13, EpisodeNumber: 23, Categories: []string{"Episode"}},
+			},
+			{
+				ID:        "f-ok",
+				Completed: true,
+				Airing:    channels.Airing{Title: "SVU", SeasonNumber: 13, EpisodeNumber: 22, Categories: []string{"Episode"}},
+			},
+		},
+	}
+	got := indexRecorded(snap)
+	if _, exists := got[airingMatchKey("show", "SVU", 0, 13, 23)]; exists {
+		t.Fatalf("cancelled recording should be ignored by indexRecorded: %+v", got)
+	}
+	if id := got[airingMatchKey("show", "SVU", 0, 13, 22)]; id != "f-ok" {
+		t.Fatalf("expected valid recording f-ok, got %q", id)
+	}
+}

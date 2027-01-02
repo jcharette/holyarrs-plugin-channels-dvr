@@ -263,9 +263,9 @@ func (h *Handler) reconcile(t Tracked, snap channels.Snapshot) DownloadJob {
 	}
 
 	if matchedFile != nil {
-		if matchedFile.Corrupted || matchedFile.Deleted {
+		if matchedFile.IsPartial() || matchedFile.Deleted {
 			base.State = "failed"
-			base.Detail = "recording corrupted or deleted"
+			base.Detail = "recording cancelled, corrupted, or deleted"
 			return base
 		}
 		if !matchedFile.Completed {

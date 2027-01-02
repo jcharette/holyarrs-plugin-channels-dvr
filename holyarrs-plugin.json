@@ -1,7 +1,7 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "author": "jcharette",
   "developers": [
     "jcharette"
@@ -13,15 +13,13 @@
   "support_email": "jon.charette@gmail.com",
   "icon_file": "icon.svg",
   "description": "Connect Channels DVR to HolyArrs for Airing Soon badges, guide search, post-Comskip auto-import, request fulfillment, and Quality Rules.",
-  "long_description": "Connects HolyArrs to a Channels DVR server as a single zero-dependency Go plugin, treating Live TV and DVR broadcasts as a first-class input source alongside Torrents and Usenet. Includes a Live TV sidebar page (Schedule, Passes, Recordings, Opportunities, Requests, Search Guide), a Home widget, Title page Airing Soon badges, a whole-library scanner for missing titles and quality upgrades, guarded request fulfillment, post-Comskip non-destructive auto-import, EDL and FFmpeg chapter export, optional post-import webhook notifications, movie watch-status sync, guarded Trash cleanup, and native channels-dvr Indexer and Downloader support for HolyArrs Quality Rules.",
+  "long_description": "Connect your Channels DVR server to HolyArrs so Live TV and DVR broadcasts work alongside Torrents and Usenet.\n\n• Live TV & Guide: Browse schedules, passes, recordings, and search your guide from the Live TV sidebar page, Home widget, and title Airing Soon badges.\n\n• Library Scanner & Requests: Match upcoming airings to missing monitored titles, quality upgrades, and approved requests with optional guarded auto-scheduling.\n\n• Post-Comskip Auto-Import: Copy finished recordings into your Library after commercial detection, with optional EDL/chapter export, webhooks, watch sync, and Trash cleanup.\n\n• Quality Rules: Optionally add a channels-dvr Indexer and Downloader so upcoming broadcasts compete in HolyArrs Quality Rules.",
   "how_it_works": [
-    "Install the plugin and add your Channels DVR host:port under Also allow your own server.",
-    "Set Channels DVR URL and an optional Display timezone in plugin settings, then start the plugin.",
-    "Use Live TV in the sidebar to browse schedules, search the guide, and record from title pages.",
-    "Optionally grant the read-only dvr folder and enable auto-import to copy finished recordings after Comskip.",
-    "Optionally add a channels-dvr Indexer and Downloader to expose upcoming airings to Quality Rules."
+    "• Quick Setup: Allow your Channels DVR host:port under Also allow your own server, set Channels DVR URL in Settings, and start the plugin.",
+    "Open Live TV in the sidebar to browse schedules, search the guide, and record from title pages.",
+    "Optionally grant the read-only dvr folder for post-Comskip auto-import, or add a channels-dvr Indexer and Downloader for Quality Rules."
   ],
-  "whats_new": "Release 1.0.8: respect HolyArrs Keep up to date settings in the library scanner and auto-scheduler so unmonitored movies, shows, seasons, and episodes are skipped.",
+  "whats_new": "Release 1.0.9: skip cancelled mid-recording files in the importer, scanner, and downloader so partial recordings are never auto-imported, and reformat the Overview panel for readability.",
   "min_app_version": "1.4.26",
   "download_types": [
     "channels-dvr"

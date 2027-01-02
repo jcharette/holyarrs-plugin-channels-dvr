@@ -211,6 +211,7 @@ type DVRFile struct {
 	Completed              bool      `json:"Completed"`
 	Processed              bool      `json:"Processed"`
 	Corrupted              bool      `json:"Corrupted"`
+	Cancelled              bool      `json:"Cancelled"`
 	Deleted                bool      `json:"Deleted"`
 	Watched                bool      `json:"Watched,omitempty"`
 	Favorited              bool      `json:"Favorited,omitempty"`
@@ -220,6 +221,11 @@ type DVRFile struct {
 	Commercials            []float64 `json:"Commercials,omitempty"`
 	CommercialDetectSource string    `json:"CommercialDetectSource,omitempty"`
 	Airing                 Airing    `json:"Airing"`
+}
+
+// IsPartial reports whether Channels DVR marked the recording corrupted or cancelled mid-recording.
+func (f DVRFile) IsPartial() bool {
+	return f.Corrupted || f.Cancelled
 }
 
 // FileProcessingActive reports whether Channels DVR currently has an active

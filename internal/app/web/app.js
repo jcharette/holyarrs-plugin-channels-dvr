@@ -508,7 +508,7 @@
         imported: ['Imported', 'good'],
         skipped_existing: ['Already in Library', ''],
         skipped_sports: ['Sports (untouched)', ''],
-        corrupted: ['Corrupted (skipped)', 'rec'],
+        corrupted: ['Corrupted / partial (skipped)', 'rec'],
         dismissed: ['Dismissed', ''],
         failed: ['Failed', 'rec']
       };
