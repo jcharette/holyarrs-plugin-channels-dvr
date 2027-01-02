@@ -1,7 +1,7 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "author": "jcharette",
   "developers": [
     "jcharette"
@@ -21,7 +21,7 @@
     "Optionally grant the read-only dvr folder and enable auto-import to copy finished recordings after Comskip.",
     "Optionally add a channels-dvr Indexer and Downloader to expose upcoming airings to Quality Rules."
   ],
-  "whats_new": "Release 1.0.6: raise ManualImport timeout to 10 minutes so multi-GB recording copies do not abort mid-copy, and retry transient import failures after 15 minutes.",
+  "whats_new": "Release 1.0.7: deduplicate unchanged Home widget updates to eliminate log spam, and add a live Activity tab in the Channels DVR page showing recent schedules, imports, cleanups, and errors.",
   "min_app_version": "1.4.26",
   "download_types": [
     "channels-dvr"

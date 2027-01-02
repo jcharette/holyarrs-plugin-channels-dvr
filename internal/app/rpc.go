@@ -78,6 +78,11 @@ type titleResponse struct {
 	match.MatchResult
 }
 
+type activityResponse struct {
+	OK      bool            `json:"ok"`
+	Entries []ActivityEntry `json:"entries"`
+}
+
 type actionResponse struct {
 	OK      bool   `json:"ok"`
 	Action  string `json:"action"`
@@ -130,6 +135,11 @@ func (a *App) handleRPC(ctx context.Context, path string, viewer *holyarrs.Viewe
 			return holyarrs.FeedAnswer{Status: 400}, true
 		}
 		payload = a.rpcRequests(viewer)
+	case "activity":
+		if len(parts) != 2 {
+			return holyarrs.FeedAnswer{Status: 400}, true
+		}
+		payload = activityResponse{OK: true, Entries: a.activity.list()}
 	case "libsearch":
 		if len(parts) != 3 {
 			return holyarrs.FeedAnswer{Status: 400}, true

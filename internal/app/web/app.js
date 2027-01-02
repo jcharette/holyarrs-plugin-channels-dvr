@@ -188,6 +188,7 @@
     const recordingsPanel = document.getElementById('panel-recordings');
     const opportunitiesPanel = document.getElementById('panel-opportunities');
     const requestsPanel = document.getElementById('panel-requests');
+    const activityPanel = document.getElementById('panel-activity');
     const searchForm = document.getElementById('search-form');
     const searchInput = document.getElementById('search-input');
     const searchResults = document.getElementById('search-results');
@@ -242,11 +243,13 @@
         opportunitiesPanel.classList.toggle('hidden', name !== 'opportunities');
         requestsPanel.classList.toggle('hidden', name !== 'requests');
         document.getElementById('panel-search').classList.toggle('hidden', name !== 'search');
+        activityPanel.classList.toggle('hidden', name !== 'activity');
         stopOppPoll();
         stopReqPoll();
         if (name === 'recordings') loadRecordings();
         if (name === 'opportunities') loadOpportunities();
         if (name === 'requests') loadRequests();
+        if (name === 'activity') loadActivity();
       });
     });
 
@@ -709,6 +712,66 @@
         }
       });
       recordingsPanel.appendChild(card);
+    }
+
+    let actFilter = 'all';
+    let lastActData = null;
+
+    function loadActivity() {
+      activityPanel.replaceChildren(el('div', 'empty', 'Loading activity...'));
+      rpc('activity').then(renderActivity).catch(function (err) {
+        activityPanel.replaceChildren(el('div', 'empty', err.message));
+      });
+    }
+
+    function renderActivity(data) {
+      lastActData = data;
+      activityPanel.replaceChildren();
+      const filters = el('div', 'filters');
+      const fGroup = el('div', 'pill-group');
+      [['all', 'All'], ['warn', 'Warnings & Errors']].forEach(function (opt) {
+        const b = el('button', 'pill' + (actFilter === opt[0] ? ' active' : ''), opt[1]);
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          actFilter = opt[0];
+          if (lastActData) renderActivity(lastActData);
+        });
+        fGroup.appendChild(b);
+      });
+      filters.appendChild(fGroup);
+      const refBtn = el('button', 'btn', 'Refresh');
+      refBtn.type = 'button';
+      refBtn.addEventListener('click', loadActivity);
+      filters.appendChild(refBtn);
+      activityPanel.appendChild(filters);
+
+      const all = (data && data.entries) || [];
+      const entries = all.filter(function (e) {
+        if (actFilter === 'warn') return e.level === 'WARN' || e.level === 'ERROR';
+        return true;
+      });
+      if (entries.length === 0) {
+        activityPanel.appendChild(el('div', 'empty', all.length === 0 ? 'No activity recorded yet.' : 'No warnings or errors recorded.'));
+        return;
+      }
+      const card = el('div', 'card');
+      entries.forEach(function (e) {
+        const row = el('div', 'row');
+        const main = el('div', 'row-main');
+        const tl = el('div', 'row-title', e.message);
+        const badges = el('span', 'badges');
+        const lvlCls = e.level === 'ERROR' ? 'rec' : (e.level === 'WARN' ? 'warn' : 'info');
+        badges.appendChild(makeBadge(e.level, lvlCls));
+        tl.appendChild(badges);
+        main.appendChild(tl);
+        const sub = [];
+        if (e.time) sub.push(fmtTime(e.time));
+        if (e.details) sub.push(e.details);
+        main.appendChild(el('div', 'row-sub', sub.join(' · ')));
+        row.appendChild(main);
+        card.appendChild(row);
+      });
+      activityPanel.appendChild(card);
     }
 
     function loadOpportunities() {

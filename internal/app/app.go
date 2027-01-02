@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/base64"
@@ -38,13 +39,16 @@ type App struct {
 	reqwatch *reqwatch.Manager
 	source   *dvrsource.Handler
 	nonces   *nonceStore
+	activity *activityLog
 	log      *slog.Logger
 	now      func() time.Time
 
-	stdin     io.Reader
-	runCtx    context.Context
-	refreshCh chan struct{}
-	reqCh     chan struct{}
+	stdin          io.Reader
+	runCtx         context.Context
+	refreshCh      chan struct{}
+	reqCh          chan struct{}
+	widgetMu       sync.Mutex
+	lastWidgetJSON []byte
 }
 
 // SetStdin configures the reader used for HolyArrs plugin event lines.
@@ -57,6 +61,8 @@ func New(cfg config.Config, log *slog.Logger) *App {
 	if log == nil {
 		log = slog.Default()
 	}
+	act := newActivityLog(100)
+	log = slog.New(act.wrap(log.Handler()))
 	dvr := channels.NewClient(cfg.ChannelsURL)
 	cache := channels.NewCache(dvr)
 	ha := holyarrs.NewClient(cfg.HolyArrsTarget, cfg.HolyArrsToken)
@@ -78,6 +84,7 @@ func New(cfg config.Config, log *slog.Logger) *App {
 		reqwatch:  rw,
 		source:    dvrsource.NewHandler(cfg, dvr, cache, filter),
 		nonces:    newNonceStore(),
+		activity:  act,
 		log:       log,
 		now:       func() time.Time { return time.Now().In(loc) },
 		runCtx:    context.Background(),
@@ -108,6 +115,7 @@ func (a *App) Run(ctx context.Context) error {
 	}
 
 	snap := a.refreshCache(ctx)
+	a.log.Info("channels-dvr started", "connected", snap.Connected, "jobs", len(snap.Jobs), "files", len(snap.Files))
 	a.updateHomeWidget(ctx, snap)
 	a.importer.Sync(ctx)
 
@@ -278,10 +286,27 @@ func (a *App) reqLoop(ctx context.Context) {
 
 func (a *App) updateHomeWidget(ctx context.Context, snap channels.Snapshot) {
 	card := BuildHomeWidget(a.now(), snap, a.reqwatch.AiringSoonCount())
+	b, err := json.Marshal(card)
+	if err == nil {
+		a.widgetMu.Lock()
+		same := bytes.Equal(b, a.lastWidgetJSON)
+		a.widgetMu.Unlock()
+		if same {
+			return
+		}
+	}
 	wCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := a.ha.PutHomeWidget(wCtx, card); err != nil && ctx.Err() == nil {
-		a.log.Debug("home widget update failed", "err", err)
+	if err := a.ha.PutHomeWidget(wCtx, card); err != nil {
+		if ctx.Err() == nil {
+			a.log.Debug("home widget update failed", "err", err)
+		}
+		return
+	}
+	if b != nil {
+		a.widgetMu.Lock()
+		a.lastWidgetJSON = b
+		a.widgetMu.Unlock()
 	}
 }
 
