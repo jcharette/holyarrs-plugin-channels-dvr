@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestListAsks(t *testing.T) {
@@ -111,5 +112,15 @@ func TestWatchedByAnyone(t *testing.T) {
 	}
 	if !got.Enabled || len(got.Titles) != 2 || got.Titles[0] != 10 || got.Titles[1] != 42 {
 		t.Fatalf("unexpected response: %+v", got)
+	}
+}
+
+func TestManualImportClientTimeout(t *testing.T) {
+	c := NewClient("http://127.0.0.1:1", "tok")
+	if c.api.Timeout != 10*time.Second {
+		t.Fatalf("api.Timeout = %v, want 10s", c.api.Timeout)
+	}
+	if c.imp.Timeout < 5*time.Minute {
+		t.Fatalf("imp.Timeout = %v, want >= 5m", c.imp.Timeout)
 	}
 }

@@ -745,3 +745,15 @@ func TestCorruptedRecordingStatusAndGuardedCleanup(t *testing.T) {
 		t.Fatalf("expected only /dvr/files/f-auto trashed, got %v", deleted)
 	}
 }
+
+func TestShouldSkipCheckedRetriesFailedAfter15Min(t *testing.T) {
+	now := time.Date(2027, 1, 2, 18, 0, 0, 0, time.UTC)
+	rec := Record{Status: StatusFailed, Fingerprint: "fp", CheckedAt: now.Add(-10 * time.Minute)}
+	if !shouldSkipChecked(rec, true, "fp", now, true) {
+		t.Fatal("expected StatusFailed to be skipped within 15 minutes")
+	}
+	rec.CheckedAt = now.Add(-16 * time.Minute)
+	if shouldSkipChecked(rec, true, "fp", now, true) {
+		t.Fatal("expected StatusFailed to be retried after 15 minutes")
+	}
+}

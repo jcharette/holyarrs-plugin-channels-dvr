@@ -1,7 +1,7 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "author": "jcharette",
   "developers": [
     "jcharette"
@@ -21,7 +21,7 @@
     "Optionally grant the read-only dvr folder and enable auto-import to copy finished recordings after Comskip.",
     "Optionally add a channels-dvr Indexer and Downloader to expose upcoming airings to Quality Rules."
   ],
-  "whats_new": "Release 1.0.5: skip hidden/disabled Channels DVR channels, cool down recently failed channels so auto-record fails over to healthy sources, and surface/auto-trash corrupted auto-scheduled recordings.",
+  "whats_new": "Release 1.0.6: raise ManualImport timeout to 10 minutes so multi-GB recording copies do not abort mid-copy, and retry transient import failures after 15 minutes.",
   "min_app_version": "1.4.26",
   "download_types": [
     "channels-dvr"

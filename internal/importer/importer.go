@@ -20,6 +20,7 @@ import (
 const (
 	recheckExistingInterval = 24 * time.Hour
 	recheckRetryInterval    = 6 * time.Hour
+	recheckFailedInterval   = 15 * time.Minute
 	pageSyncDebounce        = 30 * time.Second
 	maxLookupsPerPass       = 60
 )
@@ -239,7 +240,9 @@ func shouldSkipChecked(rec Record, exists bool, fp string, now time.Time, allowA
 	switch rec.Status {
 	case StatusSkippedExisting:
 		return age < recheckExistingInterval
-	case StatusNeedsMatch, StatusFailed, StatusReady:
+	case StatusFailed:
+		return age < recheckFailedInterval
+	case StatusNeedsMatch, StatusReady:
 		return age < recheckRetryInterval
 	default:
 		return false

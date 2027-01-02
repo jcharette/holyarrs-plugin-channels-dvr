@@ -186,7 +186,7 @@ func (c *Client) ManualImport(ctx context.Context, items []ManualImportItem) (Ma
 	body := struct {
 		Items []ManualImportItem `json:"items"`
 	}{Items: items}
-	if err := c.doJSON(ctx, c.api, http.MethodPost, "/api/v1/manual-import", body, &out); err != nil {
+	if err := c.doJSON(ctx, c.imp, http.MethodPost, "/api/v1/manual-import", body, &out); err != nil {
 		return ManualImportResponse{}, err
 	}
 	return out, nil

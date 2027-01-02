@@ -375,7 +375,11 @@ func (a *App) rpcAction(ctx context.Context, nonce, action, encBody string, view
 		return actionResponse{OK: false, Action: action, Error: "expired or invalid page session; reload the page"}
 	}
 
-	actCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	timeout := 10 * time.Second
+	if action == "import_recording" {
+		timeout = 10 * time.Minute
+	}
+	actCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	switch action {

@@ -41,12 +41,13 @@
     return new Promise(function (resolve, reject) {
       const cb = 'c' + (++cbSeq) + '_' + Math.floor(Math.random() * 100000);
       const script = document.createElement('script');
+      const timeoutMs = path.indexOf('act/import_recording/') === 0 ? 180000 : 12000;
       const timer = setTimeout(function () {
         if (!pending[cb]) return;
         delete pending[cb];
         script.remove();
         reject(new Error('Request timed out'));
-      }, 12000);
+      }, timeoutMs);
       pending[cb] = function (err, data) {
         clearTimeout(timer);
         script.remove();

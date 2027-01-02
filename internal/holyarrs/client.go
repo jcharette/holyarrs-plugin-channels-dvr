@@ -96,6 +96,7 @@ type Client struct {
 	baseURL string
 	token   string
 	api     *http.Client
+	imp     *http.Client
 	poll    *http.Client
 	now     func() time.Time
 
@@ -115,6 +116,7 @@ func NewClient(baseURL, token string) *Client {
 		baseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
 		token:   strings.TrimSpace(token),
 		api:     &http.Client{Transport: tr, Timeout: 10 * time.Second},
+		imp:     &http.Client{Transport: tr, Timeout: 10 * time.Minute}, // synchronous copy fallback can take minutes for multi-GB files
 		poll:    &http.Client{Transport: tr, Timeout: 35 * time.Second},
 		now:     time.Now,
 		titles:  make(map[int64]titleCacheEntry),
