@@ -117,6 +117,16 @@ func (s *stateStore) noteJobCancelled(jobID string, now int64) (string, bool) {
 	return tj.ItemKey, tj.Auto
 }
 
+func (s *stateStore) isAutoJob(jobID string) bool {
+	if jobID == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	tj, ok := s.data.TrackedJobs[jobID]
+	return ok && tj.Auto
+}
+
 func (s *stateStore) trackJob(tj TrackedRequestJob) {
 	if tj.JobID == "" {
 		return

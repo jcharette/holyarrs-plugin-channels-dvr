@@ -192,13 +192,25 @@ func TestDevicesAndStreamDeviceGuide(t *testing.T) {
 			_ = json.NewEncoder(w).Encode([]GuideChannelEntry{
 				{
 					Channel: struct {
-						Number  string `json:"Number"`
-						Name    string `json:"Name"`
-						Station string `json:"Station"`
+						Number  string   `json:"Number"`
+						Name    string   `json:"Name"`
+						Station string   `json:"Station"`
+						Hidden  FlexBool `json:"Hidden,omitempty"`
 					}{Number: "2001", Name: "Movies"},
 					Airings: []Airing{
 						{Title: "First Movie", Time: 1700000000, Duration: 7200},
 						{Title: "Second Movie", Time: 1700007200, Duration: 7200},
+					},
+				},
+				{
+					Channel: struct {
+						Number  string   `json:"Number"`
+						Name    string   `json:"Name"`
+						Station string   `json:"Station"`
+						Hidden  FlexBool `json:"Hidden,omitempty"`
+					}{Number: "6112", Name: "Hidden", Hidden: true},
+					Airings: []Airing{
+						{Title: "Should Be Skipped", Time: 1700000000, Duration: 3600},
 					},
 				},
 			})

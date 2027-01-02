@@ -65,6 +65,7 @@ func New(cfg config.Config, log *slog.Logger) *App {
 	sc := scanner.NewManager(cfg, dvr, cache, ha, filter, log)
 	rw := reqwatch.NewManager(cfg, dvr, cache, ha, filter, log)
 	imp.SetUpgradeCheck(sc.IsUpgradeJob)
+	imp.SetAutoJobCheck(func(jobID string) bool { return sc.IsAutoJob(jobID) || rw.IsAutoJob(jobID) })
 	loc := cfg.Location()
 	return &App{
 		cfg:       cfg,
@@ -194,6 +195,7 @@ func (a *App) refreshCache(ctx context.Context) channels.Snapshot {
 	if len(snap.Devices) > 0 {
 		a.filter.SetDevices(snap.Devices)
 	}
+	a.filter.NoteJobs(snap.Jobs, snap.Files, a.now())
 	return snap
 }
 

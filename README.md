@@ -45,12 +45,12 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
 
 #### Option A (Recommended): Download a prebuilt release
 
-Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.3) and verify its checksum:
+Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.4) and verify its checksum:
 
 ```bash
 # Pick your platform: linux-amd64, linux-arm64, or linux-arm-v7
 PLATFORM="linux-amd64"
-VERSION="1.0.3"
+VERSION="1.0.4"
 CONFIG_DIR="/path/to/holyarrs/config"   # inside Docker this is /config
 
 curl -fsSLO "https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/download/${VERSION}/channels-dvr-${VERSION}-${PLATFORM}.tar.gz"
@@ -163,7 +163,7 @@ Imports always use HolyArrs' non-destructive copy/hardlink flow (`mode: "copy"`)
 | `auto_record_requests` | select | `off` | `off`, `on_approve`, or `fallback_after_delay` for approved requests. |
 | `request_fallback_delay_min` | number | `30` | Wait time (minutes, `5–1440`) before `fallback_after_delay` schedules a request. |
 | `sync_watched_to_dvr` | toggle | `false` | Sync watched movie status from HolyArrs to Channels DVR. |
-| `auto_cleanup_mode` | select | `off` | `off`, `imported`, or `imported_and_watched` (moves to DVR Trash only). |
+| `auto_cleanup_mode` | select | `off` | `off`, `imported`, or `imported_and_watched` (moves verified-imported and plugin-scheduled non-favorited non-sports corrupted recordings to DVR Trash only). |
 | `auto_cleanup_after_days` | number | `7` | Retention days (`1–365`) before automatic cleanup moves a recording to Trash. |
 | `post_import_webhook_url` | text | `""` | Optional HTTP(S) webhook notified with paths, commercial timestamps, `.edl`, and `;FFMETADATA1` after import. |
 | `timezone` | text | `""` | Optional IANA timezone (e.g. `America/New_York`) for Home and Title card times when running in UTC. |

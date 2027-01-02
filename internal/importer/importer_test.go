@@ -665,3 +665,83 @@ func TestSyncLargeLibraryCachingDeduplicationAndAutoImportOff(t *testing.T) {
 		t.Fatalf("AutoImportEnabled=true second Sync() 1m later: searches=%d epCalls=%d, want 0/0", s, e)
 	}
 }
+
+func TestCorruptedRecordingStatusAndGuardedCleanup(t *testing.T) {
+	now := time.Date(2027, 1, 2, 16, 0, 0, 0, time.UTC)
+	dvrFiles := []channels.DVRFile{
+		{ID: "f-auto", JobID: "job-auto", Completed: true, Corrupted: true, CreatedAt: now.Unix(), Airing: channels.Airing{Title: "SVU", SeasonNumber: 13, EpisodeNumber: 20, Categories: []string{"Episode"}}},
+		{ID: "f-manual", JobID: "job-manual", Completed: true, Corrupted: true, CreatedAt: now.Unix(), Airing: channels.Airing{Title: "Manual Show", SeasonNumber: 1, EpisodeNumber: 1, Categories: []string{"Episode"}}},
+		{ID: "f-fav", JobID: "job-fav", Completed: true, Corrupted: true, Favorited: true, CreatedAt: now.Unix(), Airing: channels.Airing{Title: "Fav Show", SeasonNumber: 1, EpisodeNumber: 2, Categories: []string{"Episode"}}},
+		{ID: "f-sports", JobID: "job-sports", Completed: true, Corrupted: true, CreatedAt: now.Unix(), Airing: channels.Airing{Title: "Big Game", Categories: []string{"Sports"}}},
+	}
+
+	var deleted []string
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr":
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/lineups":
+			_ = json.NewEncoder(w).Encode(channels.Lineups{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/jobs":
+			_ = json.NewEncoder(w).Encode([]channels.Job{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/rules":
+			_ = json.NewEncoder(w).Encode([]channels.Rule{})
+		case r.Method == http.MethodGet && r.URL.Path == "/dvr/files":
+			_ = json.NewEncoder(w).Encode(dvrFiles)
+		case r.Method == http.MethodDelete:
+			deleted = append(deleted, r.URL.Path)
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer dvrSrv.Close()
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/library/watched-by-anyone" {
+			_ = json.NewEncoder(w).Encode(holyarrs.AnyoneWatched{})
+			return
+		}
+		t.Fatalf("corrupted recordings should never trigger library API calls: %s", r.URL.Path)
+	}))
+	defer haSrv.Close()
+
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
+	cache.Refresh(context.Background())
+
+	// With auto_cleanup_mode == off, nothing is trashed but status is visible.
+	cfgOff := config.Config{
+		HolyArrsTarget:    haSrv.URL,
+		HolyArrsToken:     "tok",
+		ChannelsURL:       dvrSrv.URL,
+		AutoImportEnabled: true,
+		AutoCleanupMode:   config.AutoCleanupOff,
+	}
+	mOff := NewManager(cfgOff, dvr, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	mOff.SetNow(func() time.Time { return now })
+	mOff.SetAutoJobCheck(func(jobID string) bool { return jobID != "job-manual" })
+	mOff.Sync(context.Background())
+	if len(deleted) != 0 {
+		t.Fatalf("expected 0 deletions when AutoCleanupMode=off, got %v", deleted)
+	}
+	for _, rv := range mOff.List() {
+		if rv.Status != StatusCorrupted {
+			t.Fatalf("file %s status = %q, want %q", rv.FileID, rv.Status, StatusCorrupted)
+		}
+	}
+
+	// With auto_cleanup_mode enabled, only f-auto (non-favorited, non-sports, auto-scheduled) is trashed.
+	cfgOn := cfgOff
+	cfgOn.AutoCleanupMode = config.AutoCleanupImported
+	cfgOn.AutoCleanupAfterDays = 7
+	mOn := NewManager(cfgOn, dvr, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	mOn.SetNow(func() time.Time { return now })
+	mOn.SetAutoJobCheck(func(jobID string) bool { return jobID != "job-manual" })
+	mOn.Sync(context.Background())
+	if len(deleted) != 1 || deleted[0] != "/dvr/files/f-auto" {
+		t.Fatalf("expected only /dvr/files/f-auto trashed, got %v", deleted)
+	}
+}

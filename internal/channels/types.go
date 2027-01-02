@@ -1,9 +1,37 @@
 package channels
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 )
+
+// FlexBool unmarshals JSON booleans, numeric flags (0/1), or null.
+// Channels DVR encodes Hidden as 1 in /devices and true in /devices/*/guide.
+type FlexBool bool
+
+func (b *FlexBool) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*b = false
+		return nil
+	}
+	if bytes.Equal(trimmed, []byte("true")) {
+		*b = true
+		return nil
+	}
+	if bytes.Equal(trimmed, []byte("false")) {
+		*b = false
+		return nil
+	}
+	if n, err := strconv.ParseInt(string(trimmed), 10, 64); err == nil {
+		*b = n != 0
+		return nil
+	}
+	return fmt.Errorf("invalid FlexBool %q", string(trimmed))
+}
 
 // Status is returned by GET /status.
 type Status struct {
@@ -42,22 +70,26 @@ type Lineups map[string]string
 
 // DeviceChannel is one channel entry nested inside GET /devices.
 type DeviceChannel struct {
-	GuideNumber string `json:"GuideNumber"`
+	GuideNumber string   `json:"GuideNumber"`
+	Hidden      FlexBool `json:"Hidden,omitempty"`
+	Disabled    FlexBool `json:"Disabled,omitempty"`
 }
 
 // Device describes a tuner/source lineup returned by GET /devices.
 type Device struct {
 	DeviceID     string          `json:"DeviceID"`
 	FriendlyName string          `json:"FriendlyName"`
+	Disabled     FlexBool        `json:"Disabled,omitempty"`
 	Channels     []DeviceChannel `json:"Channels,omitempty"`
 }
 
 // GuideChannelEntry is one channel block returned by GET /devices/{id}/guide.
 type GuideChannelEntry struct {
 	Channel struct {
-		Number  string `json:"Number"`
-		Name    string `json:"Name"`
-		Station string `json:"Station"`
+		Number  string   `json:"Number"`
+		Name    string   `json:"Name"`
+		Station string   `json:"Station"`
+		Hidden  FlexBool `json:"Hidden,omitempty"`
 	} `json:"Channel"`
 	Airings []Airing `json:"Airings"`
 }

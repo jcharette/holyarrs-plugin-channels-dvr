@@ -318,3 +318,63 @@ func TestSourceFilterDeviceMapping(t *testing.T) {
 		t.Fatal("ADBTuner should not be FAST or excluded")
 	}
 }
+
+func TestSourceFilterHiddenAndDisabledChannels(t *testing.T) {
+	var rawDevs []channels.Device
+	data := []byte(`[
+		{"DeviceID":"TVE-Philo","FriendlyName":"Philo","Channels":[
+			{"GuideNumber":"6112","Hidden":1},
+			{"GuideNumber":"6113","Hidden":true},
+			{"GuideNumber":"6114","Disabled":1},
+			{"GuideNumber":"5741","Hidden":1}
+		]},
+		{"DeviceID":"M3U-ADBTuner","FriendlyName":"ADBTuner","Channels":[
+			{"GuideNumber":"5741"}
+		]},
+		{"DeviceID":"M3U-Off","FriendlyName":"Off","Disabled":true,"Channels":[
+			{"GuideNumber":"9999"}
+		]}
+	]`)
+	if err := json.Unmarshal(data, &rawDevs); err != nil {
+		t.Fatalf("unmarshal devices: %v", err)
+	}
+
+	// Hidden/disabled channels are always excluded even with empty exclude_sources.
+	f := NewSourceFilter(nil)
+	f.SetDevices(rawDevs)
+
+	for _, ch := range []string{"6112", "6113", "6114", "9999"} {
+		if !f.Excluded(channels.Airing{Source: "tms", Channel: ch}) {
+			t.Fatalf("expected channel %s to be excluded", ch)
+		}
+	}
+	// Channel number collision: 5741 is visible on ADBTuner, so it must remain allowed.
+	if f.Excluded(channels.Airing{Source: "tms", Channel: "5741"}) {
+		t.Fatal("expected colliding visible channel 5741 not to be excluded")
+	}
+}
+
+func TestSourceFilterChannelFailCooldown(t *testing.T) {
+	now := time.Date(2027, 1, 2, 16, 0, 0, 0, time.UTC)
+	f := NewSourceFilter(nil)
+
+	jobs := []channels.Job{
+		{ID: "j-recent", UpdatedAt: now.Add(-2 * time.Hour).UnixMilli(), Failed: true, Error: "403", Channels: []string{"6112"}},
+		{ID: "j-old", UpdatedAt: now.Add(-7 * time.Hour).UnixMilli(), Failed: true, Error: "403", Channels: []string{"6113"}},
+		{ID: "j-healed", UpdatedAt: now.Add(-2 * time.Hour).UnixMilli(), Dead: true, Error: "403", Channels: []string{"5741"}},
+	}
+	files := []channels.DVRFile{
+		{ID: "f-ok", Completed: true, Airing: channels.Airing{Channel: "5741", Time: now.Add(-1 * time.Hour).Unix(), Duration: 1800}},
+	}
+	f.NoteJobs(jobs, files, now)
+
+	if !f.ChannelInCooldown("6112", now) {
+		t.Fatal("expected 6112 to be in cooldown (<6h)")
+	}
+	if f.ChannelInCooldown("6113", now) {
+		t.Fatal("expected 6113 cooldown to be expired (>=6h)")
+	}
+	if f.ChannelInCooldown("5741", now) {
+		t.Fatal("expected 5741 to self-heal after clean completed recording")
+	}
+}

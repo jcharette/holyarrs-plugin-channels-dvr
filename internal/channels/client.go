@@ -129,6 +129,9 @@ func (c *Client) StreamDeviceGuide(ctx context.Context, deviceID string, duratio
 		if err := dec.Decode(&entry); err != nil {
 			return fmt.Errorf("decode guide entry: %w", err)
 		}
+		if bool(entry.Channel.Hidden) {
+			continue
+		}
 		for _, a := range entry.Airings {
 			if a.Channel == "" {
 				a.Channel = entry.Channel.Number

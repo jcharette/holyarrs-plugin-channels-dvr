@@ -370,3 +370,134 @@ func TestScanSkipsMidAiringAndTagsTMSDeviceFAST(t *testing.T) {
 		t.Fatalf("expected only upcoming episode auto-scheduled, got auto=%d scheduled=%+v", res.AutoScheduled, scheduled)
 	}
 }
+
+func TestScanSkipsHiddenChannelsAndFailsOverFromCoolingDownChannel(t *testing.T) {
+	now := time.Date(2027, 1, 2, 16, 0, 0, 0, time.UTC)
+	var scheduled []channels.NewJobRequest
+
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case "/dvr":
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+		case "/dvr/jobs":
+			// 6112 just failed recently -> cooldown must steer S4E4 to 5741.
+			_ = json.NewEncoder(w).Encode([]channels.Job{
+				{
+					ID:        "j-fail-6112",
+					Time:      now.Add(-30 * time.Minute).Unix(),
+					UpdatedAt: now.Add(-15 * time.Minute).UnixMilli(),
+					Duration:  3600,
+					Channels:  []string{"6112"},
+					Failed:    true,
+					Error:     "403 Forbidden",
+					Airing:    channels.Airing{Channel: "6112"},
+				},
+			})
+		case "/devices":
+			_ = json.NewEncoder(w).Encode([]channels.Device{
+				{
+					DeviceID:     "TVE-Philo",
+					FriendlyName: "Philo",
+					Channels: []channels.DeviceChannel{
+						{GuideNumber: "6112"},
+						{GuideNumber: "6199", Hidden: true},
+					},
+				},
+				{
+					DeviceID:     "M3U-ADBTuner",
+					FriendlyName: "ADBTuner",
+					Channels:     []channels.DeviceChannel{{GuideNumber: "5741"}},
+				},
+			})
+		case "/devices/TVE-Philo/guide":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"Channel": map[string]any{"Number": "6112", "Name": "DESTINATION-AMERICA"},
+					"Airings": []channels.Airing{
+						{Title: "BBQ Pitmasters", SeasonNumber: 4, EpisodeNumber: 4, Categories: []string{"Episode"}, Source: "tms", Channel: "6112", Time: now.Add(time.Hour).Unix(), Duration: 3600, Tags: []string{"HD 1080i"}},
+					},
+				},
+				{
+					"Channel": map[string]any{"Number": "6199", "Name": "HIDDEN-CH", "Hidden": true},
+					"Airings": []channels.Airing{
+						{Title: "BBQ Pitmasters", SeasonNumber: 4, EpisodeNumber: 5, Categories: []string{"Episode"}, Source: "tms", Channel: "6199", Time: now.Add(2 * time.Hour).Unix(), Duration: 3600, Tags: []string{"HD 1080i"}},
+					},
+				},
+			})
+		case "/devices/M3U-ADBTuner/guide":
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{
+					"Channel": map[string]any{"Number": "5741", "Name": "Destination America"},
+					"Airings": []channels.Airing{
+						{Title: "BBQ Pitmasters", SeasonNumber: 4, EpisodeNumber: 4, Categories: []string{"Episode"}, Source: "xmltv:ADBTuner", Channel: "5741", Time: now.Add(time.Hour).Unix(), Duration: 3600, Tags: []string{"HD 720p"}},
+					},
+				},
+			})
+		case "/dvr/jobs/new":
+			var req channels.NewJobRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			scheduled = append(scheduled, req)
+			_ = json.NewEncoder(w).Encode(channels.Job{ID: "j-ok", Name: req.Name, Time: req.Time, Duration: req.Duration, Airing: req.Airing})
+		default:
+			_ = json.NewEncoder(w).Encode([]any{})
+		}
+	}))
+	defer dvrSrv.Close()
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/titles":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"titles": []holyarrs.BriefTitle{
+					{ID: 77, Kind: "show", Name: "BBQ Pitmasters"},
+				},
+			})
+		case "/api/v1/titles/77/episodes":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"episodes": []holyarrs.EpisodeView{
+					{ID: 704, Season: 4, Episode: 4, Slots: []holyarrs.EpisodeSlot{{ID: 4, State: "wanted", FileMissing: true}}},
+					{ID: 705, Season: 4, Episode: 5, Slots: []holyarrs.EpisodeSlot{{ID: 5, State: "wanted", FileMissing: true}}},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer haSrv.Close()
+
+	cfg := config.Config{
+		ChannelsURL:          dvrSrv.URL,
+		HolyArrsTarget:       haSrv.URL,
+		HolyArrsToken:        "tok",
+		ScanWindowHours:      48,
+		AutoRecordMode:       config.AutoRecordMissing,
+		AutoRecordMaxPerScan: 5,
+		AutoRecordMaxPending: 10,
+	}
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
+	cache.Refresh(context.Background())
+	ha := holyarrs.NewClient(haSrv.URL, "tok")
+	filter := match.NewSourceFilter(nil)
+
+	m := NewManager(cfg, dvr, cache, ha, filter, nil)
+	m.SetNow(func() time.Time { return now })
+
+	res := m.Scan(context.Background())
+	if res.Error != "" {
+		t.Fatalf("unexpected scan error: %s", res.Error)
+	}
+	if len(res.Opportunities) != 1 {
+		t.Fatalf("expected only S4E4 opportunity (hidden S4E5 skipped), got %d: %+v", len(res.Opportunities), res.Opportunities)
+	}
+	if res.Opportunities[0].Channel != "5741" {
+		t.Fatalf("expected failover to ch 5741 from cooling-down 6112, got %+v", res.Opportunities[0])
+	}
+	if len(scheduled) != 1 || scheduled[0].Channels[0] != "5741" {
+		t.Fatalf("expected auto-schedule on ch 5741, got %+v", scheduled)
+	}
+}

@@ -75,6 +75,7 @@ type Manager struct {
 	syncMu         sync.Mutex
 	lastPageSync   time.Time
 	upgradeCheck   func(jobID string) bool
+	autoJobCheck   func(jobID string) bool
 	watchMu        sync.RWMutex
 	watchEnabled   bool
 	watchedTitles  map[int64]bool
@@ -85,6 +86,12 @@ type Manager struct {
 // job ID was scheduled as an upgrade so finished recordings can replace lower-quality files.
 func (m *Manager) SetUpgradeCheck(fn func(jobID string) bool) {
 	m.upgradeCheck = fn
+}
+
+// SetAutoJobCheck registers a callback that reports whether a Channels DVR
+// job ID was auto-scheduled by the plugin (used to guard corrupted-recording cleanup).
+func (m *Manager) SetAutoJobCheck(fn func(jobID string) bool) {
+	m.autoJobCheck = fn
 }
 
 // NewManager constructs an import Manager.
@@ -239,6 +246,8 @@ func shouldSkipChecked(rec Record, exists bool, fp string, now time.Time, allowA
 	}
 }
 
+const corruptedErrorMsg = "Marked corrupted/partial by Channels DVR (skipped import)"
+
 func (m *Manager) syncFiles(ctx context.Context, snap channels.Snapshot, now time.Time, allowLookup, allowAutoImport bool) {
 	defer m.state.flush()
 	pc := newPassCache()
@@ -247,14 +256,28 @@ func (m *Manager) syncFiles(ctx context.Context, snap channels.Snapshot, now tim
 		if ctx.Err() != nil {
 			return
 		}
-		if f.ID == "" || !f.Completed || f.Deleted || f.Corrupted {
+		if f.ID == "" || !f.Completed || f.Deleted {
 			continue
 		}
 		rec, exists := m.state.get(f.ID)
+		fp := recordingFingerprint(f)
+		if f.Corrupted {
+			if !exists || rec.Status != StatusCorrupted || rec.Error != corruptedErrorMsg || rec.Fingerprint != fp {
+				rec.FileID = f.ID
+				rec.Status = StatusCorrupted
+				rec.Error = corruptedErrorMsg
+				rec.Fingerprint = fp
+				rec.UpdatedAt = now
+				if rec.FirstCompletedAt.IsZero() {
+					rec.FirstCompletedAt = now
+				}
+				m.state.putDeferred(rec)
+			}
+			continue
+		}
 		if exists && isTerminalStatus(rec.Status) {
 			continue
 		}
-		fp := recordingFingerprint(f)
 		rec.FileID = f.ID
 		rec.UpdatedAt = now
 		if rec.FirstCompletedAt.IsZero() {
@@ -674,6 +697,32 @@ func (m *Manager) syncWatchedAndCleanup(ctx context.Context, snap channels.Snaps
 		if f.ID == "" || f.Deleted || !f.Completed {
 			continue
 		}
+		if f.Corrupted {
+			if m.cfg.AutoCleanupMode != "" && m.cfg.AutoCleanupMode != config.AutoCleanupOff &&
+				cleanups < maxCleanupsPerSync &&
+				!f.Favorited &&
+				match.AiringCategory(f.Airing) != "sports" &&
+				f.JobID != "" &&
+				m.autoJobCheck != nil &&
+				m.autoJobCheck(f.JobID) {
+				rec, _ := m.state.get(f.ID)
+				if rec.CleanedUpAt.IsZero() {
+					if err := m.dvr.DeleteFile(ctx, f.ID); err != nil {
+						m.log.Warn("corrupted recording cleanup failed", "file_id", logSafe(f.ID), "err", logSafe(err.Error()))
+					} else {
+						rec.FileID = f.ID
+						rec.Status = StatusCorrupted
+						rec.Error = corruptedErrorMsg
+						rec.CleanedUpAt = now
+						rec.UpdatedAt = now
+						m.state.put(rec)
+						cleanups++
+						m.log.Info("moved corrupted auto-scheduled recording to DVR trash", "file_id", logSafe(f.ID), "title", logSafe(f.Airing.Title))
+					}
+				}
+			}
+			continue
+		}
 		rec, ok := m.state.get(f.ID)
 		if !ok || rec.TitleID <= 0 {
 			continue
@@ -778,7 +827,13 @@ func (m *Manager) List() []RecordingView {
 		cat := match.AiringCategory(f.Airing)
 		rec, ok := m.state.get(f.ID)
 		status := StatusWaitingComskip
-		if ok {
+		recErr := rec.Error
+		if f.Corrupted {
+			status = StatusCorrupted
+			if recErr == "" {
+				recErr = corruptedErrorMsg
+			}
+		} else if ok {
 			status = rec.Status
 		} else if cat == "sports" {
 			status = StatusSkippedSports
@@ -827,7 +882,7 @@ func (m *Manager) List() []RecordingView {
 			MatchName:              rec.TitleName,
 			MatchKind:              rec.TitleKind,
 			Target:                 rec.Target,
-			Error:                  rec.Error,
+			Error:                  recErr,
 			HasLocalFile:           localOK,
 			QualityLabel:           match.EstimateQuality(f.Airing).Label,
 			FolderGranted:          m.cfg.DVRFolder != "",
@@ -1084,7 +1139,7 @@ func buildImportItem(fullPath string, title holyarrs.TitleSummary, slotID int64,
 }
 
 func isTerminalStatus(st string) bool {
-	return st == StatusImported || st == StatusDismissed || st == StatusSkippedSports
+	return st == StatusImported || st == StatusDismissed || st == StatusSkippedSports || st == StatusCorrupted
 }
 
 func logSafe(s string) string {

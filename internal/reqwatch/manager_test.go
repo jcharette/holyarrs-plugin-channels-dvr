@@ -281,3 +281,41 @@ func TestAutoRecordSkipsMidAiringAndDeviceMappedFAST(t *testing.T) {
 		}
 	}
 }
+
+func TestAutoRecordSkipsCoolingDownChannelAndFailsOver(t *testing.T) {
+	now := time.Date(2027, 1, 2, 16, 0, 0, 0, time.UTC)
+	fe := newFakeEnv(t)
+	fe.asks["approved"] = []holyarrs.Ask{
+		{ID: 19, Kind: "movie", Name: "Collateral", Year: intPtr(2004), State: "approved", TitleID: int64Ptr(99), AskedAt: now.Add(-time.Hour), DecidedAt: timePtr(now.Add(-time.Hour))},
+	}
+	fe.jobs = []channels.Job{
+		{
+			ID:        "j-fail-6112",
+			Time:      now.Add(-30 * time.Minute).Unix(),
+			UpdatedAt: now.Add(-10 * time.Minute).UnixMilli(),
+			Duration:  3600,
+			Channels:  []string{"6112"},
+			Failed:    true,
+			Error:     "403 Forbidden",
+			Airing:    channels.Airing{Channel: "6112"},
+		},
+	}
+	fe.airings = []channels.Airing{
+		// Higher-res but cooling down -> must fail over to 5741.
+		{Title: "Collateral", ReleaseYear: 2004, Categories: []string{"Movie"}, Channel: "6112", Source: "tms", Time: now.Add(time.Hour).Unix(), Duration: 7200, Tags: []string{"HD 1080i"}},
+		// Healthy alternate channel.
+		{Title: "Collateral", ReleaseYear: 2004, Categories: []string{"Movie"}, Channel: "5741", Source: "tms", Time: now.Add(2 * time.Hour).Unix(), Duration: 7200, Tags: []string{"HD 720p"}},
+	}
+
+	m := fe.newManager(t, config.AutoRecordReqOnApprove, 30, 5, 10)
+	m.SetNow(func() time.Time { return now })
+	m.cache.Refresh(context.Background())
+
+	snap := m.Sync(context.Background())
+	if len(fe.createdJobs) != 1 || snap.AutoScheduled != 1 {
+		t.Fatalf("expected 1 auto-scheduled job, got created=%d auto=%d", len(fe.createdJobs), snap.AutoScheduled)
+	}
+	if fe.createdJobs[0].Channels[0] != "5741" {
+		t.Fatalf("expected failover to ch 5741, got %+v", fe.createdJobs[0])
+	}
+}

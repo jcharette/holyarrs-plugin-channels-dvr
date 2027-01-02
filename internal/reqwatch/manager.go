@@ -138,6 +138,11 @@ func (m *Manager) SetNow(fn func() time.Time) {
 	}
 }
 
+// IsAutoJob reports whether jobID was auto-scheduled by request watching.
+func (m *Manager) IsAutoJob(jobID string) bool {
+	return m.state.isAutoJob(jobID)
+}
+
 // Snapshot returns a shallow copy of the most recent request match snapshot.
 func (m *Manager) Snapshot() Snapshot {
 	m.mu.RLock()
@@ -228,6 +233,10 @@ func (m *Manager) Sync(ctx context.Context) Snapshot {
 	if snap.UpdatedAt.IsZero() {
 		snap = m.cache.Refresh(ctx)
 	}
+	if len(snap.Devices) > 0 {
+		m.filter.SetDevices(snap.Devices)
+	}
+	m.filter.NoteJobs(snap.Jobs, snap.Files, start)
 	nowSec := start.Unix()
 	activeJobByChanTime := make(map[string]string, len(snap.Jobs))
 	activeJobIDs := make(map[string]bool, len(snap.Jobs))
@@ -300,6 +309,9 @@ func (m *Manager) Sync(ctx context.Context) Snapshot {
 				}
 				arView := &rm.Airings[j]
 				if arView.Scheduled || arView.IsFAST || arView.Confidence != "high" {
+					continue
+				}
+				if m.filter.ChannelInCooldown(arView.Channel, m.now()) {
 					continue
 				}
 				key := itemKeyFor(rm.AskID, rm.Kind, arView.SeasonNumber, arView.EpisodeNumber)
@@ -496,6 +508,14 @@ func (m *Manager) evaluateAsk(
 	}
 
 	slices.SortFunc(out, func(a, b RequestAiring) int {
+		aCool := m.filter.ChannelInCooldown(a.Channel, now)
+		bCool := m.filter.ChannelInCooldown(b.Channel, now)
+		if aCool != bCool {
+			if !aCool {
+				return -1
+			}
+			return 1
+		}
 		if a.IsFAST != b.IsFAST {
 			if !a.IsFAST {
 				return -1

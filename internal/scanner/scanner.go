@@ -64,10 +64,11 @@ type ScanResult struct {
 }
 
 type candidateAiring struct {
-	airing channels.Airing
-	badge  string
-	isFAST bool
-	est    match.QualityEstimate
+	airing      channels.Airing
+	badge       string
+	isFAST      bool
+	coolingDown bool
+	est         match.QualityEstimate
 }
 
 // Manager scans the HolyArrs library against streamed Channels DVR device guides.
@@ -118,6 +119,11 @@ func (m *Manager) SetNow(fn func() time.Time) {
 // IsUpgradeJob reports whether jobID was scheduled by the scanner as an upgrade.
 func (m *Manager) IsUpgradeJob(jobID string) bool {
 	return m.state.isUpgradeJob(jobID)
+}
+
+// IsAutoJob reports whether jobID was auto-scheduled by the scanner.
+func (m *Manager) IsAutoJob(jobID string) bool {
+	return m.state.isAutoJob(jobID)
 }
 
 // NoteJobCancelled clears a tracked job and suppresses re-scheduling if it was auto-scheduled.
@@ -246,6 +252,8 @@ func (m *Manager) scanLocked(ctx context.Context) ScanResult {
 		return finish(fmt.Errorf("list Channels DVR devices: %w", err))
 	}
 	m.filter.SetDevices(devices)
+	curSnap := m.cache.Snapshot()
+	m.filter.NoteJobs(curSnap.Jobs, curSnap.Files, start)
 
 	nowSec := start.Unix()
 	windowSec := int64(m.cfg.ScanWindowHours) * 3600
@@ -259,7 +267,7 @@ func (m *Manager) scanLocked(ctx context.Context) ScanResult {
 		if ctx.Err() != nil {
 			return finish(ctx.Err())
 		}
-		if dev.DeviceID == "" || m.filter.ExcludedName(dev.DeviceID) || m.filter.ExcludedName(dev.FriendlyName) {
+		if dev.DeviceID == "" || bool(dev.Disabled) || m.filter.ExcludedName(dev.DeviceID) || m.filter.ExcludedName(dev.FriendlyName) {
 			continue
 		}
 		res.DevicesScanned++
@@ -307,9 +315,10 @@ func (m *Manager) scanLocked(ctx context.Context) ScanResult {
 			// Extract source/quality hints before stripping Raw to keep memory bounded.
 			badge := match.SourceBadgeWithHint(a, devHint)
 			cand := candidateAiring{
-				badge:  badge,
-				isFAST: match.IsFASTBadge(badge),
-				est:    match.EstimateQuality(a),
+				badge:       badge,
+				isFAST:      match.IsFASTBadge(badge),
+				coolingDown: m.filter.ChannelInCooldown(a.Channel, start),
+				est:         match.EstimateQuality(a),
 			}
 			a.Raw = nil
 			cand.airing = a
@@ -400,6 +409,9 @@ func (m *Manager) scanLocked(ctx context.Context) ScanResult {
 				continue
 			}
 			if opp.Scheduled || opp.Dismissed || activeTrackedKeys[opp.Key] || !opp.HighConfidence {
+				continue
+			}
+			if m.filter.ChannelInCooldown(opp.Channel, m.now()) {
 				continue
 			}
 			ar, ok := m.cache.LookupAiring(opp.AiringRef)
@@ -764,6 +776,9 @@ func pickBestCandidate(cands []candidateAiring) candidateAiring {
 }
 
 func betterCandidate(a, b candidateAiring) bool {
+	if a.coolingDown != b.coolingDown {
+		return !a.coolingDown
+	}
 	if a.isFAST != b.isFAST {
 		return !a.isFAST
 	}

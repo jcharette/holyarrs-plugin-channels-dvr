@@ -15,6 +15,7 @@ const (
 	StatusImported        = "imported"
 	StatusSkippedExisting = "skipped_existing"
 	StatusSkippedSports   = "skipped_sports"
+	StatusCorrupted       = "corrupted"
 	StatusDismissed       = "dismissed"
 	StatusFailed          = "failed"
 

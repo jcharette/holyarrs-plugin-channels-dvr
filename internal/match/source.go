@@ -4,16 +4,25 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"holyarrs-plugin-channels-dvr/internal/channels"
 )
 
+const (
+	channelFailCooldown = 6 * time.Hour
+	maxFailedChans      = 512
+)
+
 // SourceFilter decides whether a Channels DVR airing comes from an excluded
-// lineup or source (such as M3U-Tunarr or VIRTUAL by default).
+// lineup or source (such as M3U-Tunarr or VIRTUAL by default), tracks hidden
+// channels from /devices, and records short failure cooldowns per channel.
 type SourceFilter struct {
 	tokens      []string
 	mu          sync.RWMutex
 	chanDevices map[string][]string
+	hiddenChans map[string]bool
+	failedChans map[string]time.Time
 }
 
 // NewSourceFilter compiles exclude tokens for case-insensitive matching.
@@ -27,22 +36,30 @@ func NewSourceFilter(exclude []string) *SourceFilter {
 	return &SourceFilter{tokens: tokens}
 }
 
-// SetDevices updates the channel-number to device ID/name map used to resolve
-// Gracenote/TMS airings whose Airing.Source field does not identify the tuner.
+// SetDevices updates the channel-number to device ID/name map and hidden/disabled
+// channel set used to resolve Gracenote/TMS airings and honor Channels DVR flags.
 func (f *SourceFilter) SetDevices(devices []channels.Device) {
 	if f == nil {
 		return
 	}
 	next := make(map[string][]string)
+	visible := make(map[string]bool)
+	hidden := make(map[string]bool)
 	for _, dev := range devices {
 		id := strings.TrimSpace(dev.DeviceID)
 		name := strings.TrimSpace(dev.FriendlyName)
-		if id == "" && name == "" {
-			continue
-		}
+		devDisabled := bool(dev.Disabled)
 		for _, ch := range dev.Channels {
 			num := strings.TrimSpace(ch.GuideNumber)
 			if num == "" {
+				continue
+			}
+			if devDisabled || bool(ch.Hidden) || bool(ch.Disabled) {
+				hidden[num] = true
+			} else {
+				visible[num] = true
+			}
+			if id == "" && name == "" {
 				continue
 			}
 			cur := next[num]
@@ -55,9 +72,163 @@ func (f *SourceFilter) SetDevices(devices []channels.Device) {
 			next[num] = cur
 		}
 	}
+	hiddenFinal := make(map[string]bool)
+	for num := range hidden {
+		if !visible[num] {
+			hiddenFinal[num] = true
+		}
+	}
 	f.mu.Lock()
 	f.chanDevices = next
+	f.hiddenChans = hiddenFinal
 	f.mu.Unlock()
+}
+
+func (f *SourceFilter) isHiddenChannel(a channels.Airing) bool {
+	if f == nil {
+		return false
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if len(f.hiddenChans) == 0 {
+		return false
+	}
+	if ch := strings.TrimSpace(a.Channel); ch != "" {
+		return f.hiddenChans[ch]
+	}
+	if len(a.Channels) == 0 {
+		return false
+	}
+	seen := false
+	for _, ch := range a.Channels {
+		ch = strings.TrimSpace(ch)
+		if ch == "" {
+			continue
+		}
+		seen = true
+		if !f.hiddenChans[ch] {
+			return false
+		}
+	}
+	return seen
+}
+
+func normalizeUnixSec(ts int64) int64 {
+	if ts > 1_000_000_000_000 {
+		return ts / 1000
+	}
+	return ts
+}
+
+// NoteJobs updates the per-channel failure cooldown map from Channels DVR jobs
+// and self-heals channels that have since completed a clean recording.
+func (f *SourceFilter) NoteJobs(jobs []channels.Job, files []channels.DVRFile, now time.Time) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failedChans == nil {
+		f.failedChans = make(map[string]time.Time)
+	}
+	for ch, t := range f.failedChans {
+		if now.Sub(t) >= channelFailCooldown {
+			delete(f.failedChans, ch)
+		}
+	}
+
+	recordFail := func(ch string, failTime time.Time) {
+		ch = strings.TrimSpace(ch)
+		if ch == "" {
+			return
+		}
+		if prev, ok := f.failedChans[ch]; ok && !failTime.After(prev) {
+			return
+		}
+		if _, exists := f.failedChans[ch]; !exists && len(f.failedChans) >= maxFailedChans {
+			var oldestCh string
+			var oldestT time.Time
+			for k, v := range f.failedChans {
+				if oldestCh == "" || v.Before(oldestT) {
+					oldestCh = k
+					oldestT = v
+				}
+			}
+			if oldestCh != "" {
+				delete(f.failedChans, oldestCh)
+			}
+		}
+		f.failedChans[ch] = failTime
+	}
+
+	futureLimit := now.Add(5 * time.Minute)
+	for _, j := range jobs {
+		if !j.Failed && !(j.Dead && strings.TrimSpace(j.Error) != "") {
+			continue
+		}
+		var failSec int64
+		switch {
+		case j.UpdatedAt > 0:
+			failSec = normalizeUnixSec(j.UpdatedAt)
+		case j.Time > 0:
+			failSec = normalizeUnixSec(j.Time)
+		default:
+			failSec = now.Unix()
+		}
+		failTime := time.Unix(failSec, 0)
+		if now.Sub(failTime) >= channelFailCooldown || failTime.After(futureLimit) {
+			continue
+		}
+		recordFail(j.Airing.Channel, failTime)
+		recordFail(j.Channel, failTime)
+		for _, ch := range j.Channels {
+			recordFail(ch, failTime)
+		}
+	}
+
+	for _, fl := range files {
+		if !fl.Completed || fl.Corrupted || fl.Deleted {
+			continue
+		}
+		var doneSec int64
+		if fl.Airing.Time > 0 && fl.Airing.Duration > 0 {
+			doneSec = normalizeUnixSec(fl.Airing.Time) + fl.Airing.Duration
+		} else if fl.CreatedAt > 0 {
+			doneSec = normalizeUnixSec(fl.CreatedAt)
+		}
+		if doneSec <= 0 {
+			continue
+		}
+		doneTime := time.Unix(doneSec, 0)
+		ch := strings.TrimSpace(fl.Airing.Channel)
+		if ch == "" && len(fl.Airing.Channels) > 0 {
+			ch = strings.TrimSpace(fl.Airing.Channels[0])
+		}
+		if ch == "" {
+			continue
+		}
+		if failTime, ok := f.failedChans[ch]; ok && doneTime.After(failTime) {
+			delete(f.failedChans, ch)
+		}
+	}
+}
+
+// ChannelInCooldown reports whether ch failed recently within channelFailCooldown.
+func (f *SourceFilter) ChannelInCooldown(ch string, now time.Time) bool {
+	if f == nil {
+		return false
+	}
+	ch = strings.TrimSpace(ch)
+	if ch == "" {
+		return false
+	}
+	f.mu.RLock()
+	t, ok := f.failedChans[ch]
+	f.mu.RUnlock()
+	if !ok {
+		return false
+	}
+	return now.Sub(t) < channelFailCooldown
 }
 
 // DeviceHint returns the mapped device ID and friendly name for a's channel.
@@ -91,9 +262,15 @@ func (f *SourceFilter) DeviceHint(a channels.Airing) string {
 	return strings.Join(names, " ")
 }
 
-// Excluded reports whether a matches any configured exclusion token.
+// Excluded reports whether a is on a hidden/disabled channel or matches any configured exclusion token.
 func (f *SourceFilter) Excluded(a channels.Airing) bool {
-	if f == nil || len(f.tokens) == 0 {
+	if f == nil {
+		return false
+	}
+	if f.isHiddenChannel(a) {
+		return true
+	}
+	if len(f.tokens) == 0 {
 		return false
 	}
 	src := strings.ToLower(a.Source)

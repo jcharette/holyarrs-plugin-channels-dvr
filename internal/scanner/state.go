@@ -122,6 +122,16 @@ func (s *stateStore) isUpgradeJob(jobID string) bool {
 	return ok && j.IsUpgrade
 }
 
+func (s *stateStore) isAutoJob(jobID string) bool {
+	if jobID == "" {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	j, ok := s.data.TrackedJobs[jobID]
+	return ok && j.Auto
+}
+
 func (s *stateStore) trackedSnapshot() map[string]TrackedJob {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

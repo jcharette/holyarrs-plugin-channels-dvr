@@ -489,7 +489,7 @@
       const recs = allRecs.filter(function (r) {
         if (recFilter === 'imported') return r.status === 'imported';
         if (recFilter === 'watched') return !!(r.watched_dvr || (r.watched_library && r.watched_library_exact));
-        if (recFilter === 'action') return r.status === 'ready' || r.status === 'needs_match' || r.status === 'failed';
+        if (recFilter === 'action') return r.status === 'ready' || r.status === 'needs_match' || r.status === 'failed' || r.status === 'corrupted';
         return true;
       });
       if (recs.length === 0) {
@@ -504,6 +504,7 @@
         imported: ['Imported', 'good'],
         skipped_existing: ['Already in Library', ''],
         skipped_sports: ['Sports (untouched)', ''],
+        corrupted: ['Corrupted (skipped)', 'rec'],
         dismissed: ['Dismissed', ''],
         failed: ['Failed', 'rec']
       };
@@ -541,7 +542,7 @@
 
         if (data.is_owner && rec.completed) {
           const actions = el('div', 'actions');
-          if (data.folder_granted && rec.status !== 'imported' && rec.status !== 'skipped_sports') {
+          if (data.folder_granted && rec.status !== 'imported' && rec.status !== 'skipped_sports' && rec.status !== 'corrupted') {
             if (rec.status === 'ready' || rec.status === 'failed') {
               const impBtn = el('button', 'btn primary', 'Import');
               impBtn.type = 'button';
@@ -637,16 +638,18 @@
             actions.appendChild(comBtn);
           }
 
-          const redetBtn = el('button', 'btn', 'Re-run Comskip');
-          redetBtn.type = 'button';
-          redetBtn.addEventListener('click', function () {
-            redetBtn.disabled = true;
-            act('redetect_comskip', { file_id: rec.file_id }).then(function (r) {
-              if (r.ok) { toast(r.message || 'Queued commercial detection', 'ok'); loadRecordings(); }
-              else toast(r.error || 'Could not start Comskip', 'error');
-            }).finally(function () { redetBtn.disabled = false; });
-          });
-          actions.appendChild(redetBtn);
+          if (rec.status !== 'corrupted') {
+            const redetBtn = el('button', 'btn', 'Re-run Comskip');
+            redetBtn.type = 'button';
+            redetBtn.addEventListener('click', function () {
+              redetBtn.disabled = true;
+              act('redetect_comskip', { file_id: rec.file_id }).then(function (r) {
+                if (r.ok) { toast(r.message || 'Queued commercial detection', 'ok'); loadRecordings(); }
+                else toast(r.error || 'Could not start Comskip', 'error');
+              }).finally(function () { redetBtn.disabled = false; });
+            });
+            actions.appendChild(redetBtn);
+          }
 
           if (data.webhook_configured && rec.status === 'imported') {
             const hookBtn = el('button', 'btn', 'Send Webhook');
