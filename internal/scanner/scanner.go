@@ -245,6 +245,7 @@ func (m *Manager) scanLocked(ctx context.Context) ScanResult {
 	if err != nil {
 		return finish(fmt.Errorf("list Channels DVR devices: %w", err))
 	}
+	m.filter.SetDevices(devices)
 
 	nowSec := start.Unix()
 	windowSec := int64(m.cfg.ScanWindowHours) * 3600
@@ -262,12 +263,13 @@ func (m *Manager) scanLocked(ctx context.Context) ScanResult {
 			continue
 		}
 		res.DevicesScanned++
+		devHint := strings.TrimSpace(dev.DeviceID + " " + dev.FriendlyName)
 		err := m.dvr.StreamDeviceGuide(ctx, dev.DeviceID, windowSec, func(a channels.Airing) bool {
 			if ctx.Err() != nil {
 				return false
 			}
 			res.AiringsChecked++
-			if a.Time+a.Duration < nowSec || a.Time > maxTime {
+			if a.Time <= nowSec || a.Time > maxTime {
 				return true
 			}
 			if m.filter.Excluded(a) || isPlaceholderTitle(a.Title) {
@@ -303,9 +305,10 @@ func (m *Manager) scanLocked(ctx context.Context) ScanResult {
 			}
 
 			// Extract source/quality hints before stripping Raw to keep memory bounded.
+			badge := match.SourceBadgeWithHint(a, devHint)
 			cand := candidateAiring{
-				badge:  match.SourceBadge(a),
-				isFAST: match.IsFASTSource(a),
+				badge:  badge,
+				isFAST: match.IsFASTBadge(badge),
 				est:    match.EstimateQuality(a),
 			}
 			a.Raw = nil
@@ -400,7 +403,7 @@ func (m *Manager) scanLocked(ctx context.Context) ScanResult {
 				continue
 			}
 			ar, ok := m.cache.LookupAiring(opp.AiringRef)
-			if !ok {
+			if !ok || ar.Time <= m.now().Unix() {
 				continue
 			}
 			job, err := m.scheduleAiring(ctx, ar)

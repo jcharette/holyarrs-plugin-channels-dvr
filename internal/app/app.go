@@ -106,7 +106,7 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 
-	snap := a.cache.Refresh(ctx)
+	snap := a.refreshCache(ctx)
 	a.updateHomeWidget(ctx, snap)
 	a.importer.Sync(ctx)
 
@@ -189,6 +189,14 @@ func (a *App) triggerRefresh() {
 	}
 }
 
+func (a *App) refreshCache(ctx context.Context) channels.Snapshot {
+	snap := a.cache.Refresh(ctx)
+	if len(snap.Devices) > 0 {
+		a.filter.SetDevices(snap.Devices)
+	}
+	return snap
+}
+
 func (a *App) refreshLoop(ctx context.Context) {
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
@@ -198,7 +206,7 @@ func (a *App) refreshLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			snap := a.cache.Refresh(ctx)
+			snap := a.refreshCache(ctx)
 			a.updateHomeWidget(ctx, snap)
 			a.importer.Sync(ctx)
 		case <-a.refreshCh:
@@ -210,7 +218,7 @@ func (a *App) refreshLoop(ctx context.Context) {
 				return
 			case <-timer.C:
 			}
-			snap := a.cache.Refresh(ctx)
+			snap := a.refreshCache(ctx)
 			a.updateHomeWidget(ctx, snap)
 			a.importer.Sync(ctx)
 		}

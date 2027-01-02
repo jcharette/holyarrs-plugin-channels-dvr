@@ -262,3 +262,59 @@ func TestIsFASTSourceAndExcludedName(t *testing.T) {
 		t.Fatal("OTA should not be classified as FAST")
 	}
 }
+
+func TestSourceFilterDeviceMapping(t *testing.T) {
+	devices := []channels.Device{
+		{DeviceID: "10C06D6C", FriendlyName: "HDFX-4K", Channels: []channels.DeviceChannel{{GuideNumber: "5.1"}}},
+		{DeviceID: "M3U-FastChannels Pluto TV US", FriendlyName: "FastChannels Pluto TV US", Channels: []channels.DeviceChannel{{GuideNumber: "200202"}}},
+		{DeviceID: "TVE-Philo", FriendlyName: "Philo", Channels: []channels.DeviceChannel{{GuideNumber: "6112"}}},
+		{DeviceID: "M3U-ADBTuner", FriendlyName: "ADBTuner", Channels: []channels.DeviceChannel{{GuideNumber: "5015"}}},
+	}
+
+	f := NewSourceFilter([]string{"M3U-FastChannels", "TVE-Philo"})
+	f.SetDevices(devices)
+
+	pluto := channels.Airing{Source: "tms", Channel: "200202"}
+	if got := f.SourceBadge(pluto); got != "Pluto" {
+		t.Fatalf("pluto SourceBadge = %q, want Pluto", got)
+	}
+	if !f.IsFASTSource(pluto) {
+		t.Fatal("expected TMS airing mapped to Pluto TV to be FAST")
+	}
+	if !f.Excluded(pluto) {
+		t.Fatal("expected TMS airing mapped to M3U-FastChannels to be excluded")
+	}
+
+	fPluto := NewSourceFilter([]string{"pluto"})
+	fPluto.SetDevices(devices)
+	if !fPluto.Excluded(pluto) {
+		t.Fatal("expected pluto token to exclude TMS airing mapped to Pluto TV")
+	}
+
+	tve := channels.Airing{Source: "tms", Channel: "6112"}
+	if got := f.SourceBadge(tve); got != "TVE" {
+		t.Fatalf("tve SourceBadge = %q, want TVE", got)
+	}
+	if f.IsFASTSource(tve) {
+		t.Fatal("TVE should not be classified as FAST")
+	}
+	if !f.Excluded(tve) {
+		t.Fatal("expected TMS airing mapped to TVE-Philo to be excluded")
+	}
+
+	ota := channels.Airing{Source: "tms", Channel: "5.1"}
+	if got := f.SourceBadge(ota); got != "OTA" {
+		t.Fatalf("ota SourceBadge = %q, want OTA", got)
+	}
+	if f.IsFASTSource(ota) || f.Excluded(ota) {
+		t.Fatal("OTA should not be FAST or excluded")
+	}
+
+	adb := channels.Airing{Source: "tms", Channel: "5015"}
+	if got := f.SourceBadge(adb); got != "ADBTuner" {
+		t.Fatalf("adb SourceBadge = %q, want ADBTuner", got)
+	}
+	if f.IsFASTSource(adb) || f.Excluded(adb) {
+		t.Fatal("ADBTuner should not be FAST or excluded")
+	}
+}

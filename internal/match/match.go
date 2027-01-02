@@ -198,7 +198,7 @@ func MatchTitle(now time.Time, title LibraryTitle, jobs []channels.Job, rules []
 		if sid == "" {
 			sid = a.ProgramID
 		}
-		badge := SourceBadge(a)
+		badge := filter.SourceBadge(a)
 		if sid != "" {
 			if g, ok := seenSeries[sid]; ok {
 				g.Count++

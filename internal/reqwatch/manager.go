@@ -307,7 +307,7 @@ func (m *Manager) Sync(ctx context.Context) Snapshot {
 					continue
 				}
 				ar, ok := m.cache.LookupAiring(arView.Ref)
-				if !ok {
+				if !ok || ar.Time <= m.now().Unix() {
 					continue
 				}
 				job, err := m.scheduleAiring(ctx, ar)
@@ -458,9 +458,9 @@ func (m *Manager) evaluateAsk(
 		}
 		isFAST := false
 		if hasFull {
-			isFAST = match.IsFASTSource(ar)
+			isFAST = m.filter.IsFASTSource(ar)
 		} else {
-			isFAST = match.IsFASTSource(channels.Airing{Source: ma.Source, Channel: ma.Channel})
+			isFAST = m.filter.IsFASTSource(channels.Airing{Source: ma.Source, Channel: ma.Channel})
 		}
 		est := match.QualityEstimate{Label: ma.QualityLabel}
 		if hasFull {

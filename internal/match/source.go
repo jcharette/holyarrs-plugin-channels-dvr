@@ -3,6 +3,7 @@ package match
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"holyarrs-plugin-channels-dvr/internal/channels"
 )
@@ -10,7 +11,9 @@ import (
 // SourceFilter decides whether a Channels DVR airing comes from an excluded
 // lineup or source (such as M3U-Tunarr or VIRTUAL by default).
 type SourceFilter struct {
-	tokens []string
+	tokens      []string
+	mu          sync.RWMutex
+	chanDevices map[string][]string
 }
 
 // NewSourceFilter compiles exclude tokens for case-insensitive matching.
@@ -24,6 +27,70 @@ func NewSourceFilter(exclude []string) *SourceFilter {
 	return &SourceFilter{tokens: tokens}
 }
 
+// SetDevices updates the channel-number to device ID/name map used to resolve
+// Gracenote/TMS airings whose Airing.Source field does not identify the tuner.
+func (f *SourceFilter) SetDevices(devices []channels.Device) {
+	if f == nil {
+		return
+	}
+	next := make(map[string][]string)
+	for _, dev := range devices {
+		id := strings.TrimSpace(dev.DeviceID)
+		name := strings.TrimSpace(dev.FriendlyName)
+		if id == "" && name == "" {
+			continue
+		}
+		for _, ch := range dev.Channels {
+			num := strings.TrimSpace(ch.GuideNumber)
+			if num == "" {
+				continue
+			}
+			cur := next[num]
+			if id != "" && !slices.Contains(cur, id) {
+				cur = append(cur, id)
+			}
+			if name != "" && !slices.Contains(cur, name) {
+				cur = append(cur, name)
+			}
+			next[num] = cur
+		}
+	}
+	f.mu.Lock()
+	f.chanDevices = next
+	f.mu.Unlock()
+}
+
+// DeviceHint returns the mapped device ID and friendly name for a's channel.
+func (f *SourceFilter) DeviceHint(a channels.Airing) string {
+	if f == nil {
+		return ""
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	if len(f.chanDevices) == 0 {
+		return ""
+	}
+	var names []string
+	add := func(ch string) {
+		ch = strings.TrimSpace(ch)
+		if ch == "" {
+			return
+		}
+		for _, n := range f.chanDevices[ch] {
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	add(a.Channel)
+	if len(names) == 0 {
+		for _, ch := range a.Channels {
+			add(ch)
+		}
+	}
+	return strings.Join(names, " ")
+}
+
 // Excluded reports whether a matches any configured exclusion token.
 func (f *SourceFilter) Excluded(a channels.Airing) bool {
 	if f == nil || len(f.tokens) == 0 {
@@ -31,11 +98,15 @@ func (f *SourceFilter) Excluded(a channels.Airing) bool {
 	}
 	src := strings.ToLower(a.Source)
 	xmltvHeader := strings.ToLower(extractXMLTVHeader(a.Raw))
+	deviceHint := strings.ToLower(f.DeviceHint(a))
 	for _, tok := range f.tokens {
 		if strings.Contains(src, tok) {
 			return true
 		}
 		if xmltvHeader != "" && strings.Contains(xmltvHeader, tok) {
+			return true
+		}
+		if deviceHint != "" && strings.Contains(deviceHint, tok) {
 			return true
 		}
 		for _, g := range a.Genres {
@@ -64,11 +135,9 @@ func (f *SourceFilter) ExcludedName(name string) bool {
 	return false
 }
 
-// IsFASTSource reports whether an airing comes from an ad-supported FAST channel
-// (Pluto, Samsung, or generic FAST). FAST streams may fill missing library slots
-// but are excluded from quality upgrades.
-func IsFASTSource(a channels.Airing) bool {
-	switch SourceBadge(a) {
+// IsFASTBadge reports whether a source badge belongs to an ad-supported FAST channel.
+func IsFASTBadge(badge string) bool {
+	switch badge {
 	case "Pluto", "Samsung", "FAST":
 		return true
 	default:
@@ -76,31 +145,60 @@ func IsFASTSource(a channels.Airing) bool {
 	}
 }
 
+// IsFASTSource reports whether an airing comes from an ad-supported FAST channel
+// (Pluto, Samsung, or generic FAST). FAST streams may fill missing library slots
+// but are excluded from quality upgrades.
+func IsFASTSource(a channels.Airing) bool {
+	return IsFASTBadge(SourceBadge(a))
+}
+
+// IsFASTSource reports whether an airing comes from an ad-supported FAST channel,
+// taking into account mapped device names.
+func (f *SourceFilter) IsFASTSource(a channels.Airing) bool {
+	return IsFASTBadge(f.SourceBadge(a))
+}
+
 // SourceBadge returns a short display label for an airing's source.
 func SourceBadge(a channels.Airing) string {
+	return SourceBadgeWithHint(a, "")
+}
+
+// SourceBadge returns a short display label for an airing's source, taking into
+// account mapped device names.
+func (f *SourceFilter) SourceBadge(a channels.Airing) string {
+	return SourceBadgeWithHint(a, f.DeviceHint(a))
+}
+
+// SourceBadgeWithHint returns a short display label for an airing's source,
+// using deviceHint (e.g. DeviceID + FriendlyName) when Airing.Source is generic.
+func SourceBadgeWithHint(a channels.Airing, deviceHint string) string {
 	src := strings.ToLower(a.Source)
 	rawLower := strings.ToLower(string(a.Raw))
+	hintLower := strings.ToLower(deviceHint)
+	hasHint := func(sub string) bool {
+		return strings.Contains(src, sub) || strings.Contains(rawLower, sub) || strings.Contains(hintLower, sub)
+	}
 
 	switch {
-	case strings.Contains(src, "tunarr") || strings.Contains(rawLower, "tunarr"):
+	case hasHint("tunarr"):
 		return "Tunarr"
-	case strings.Contains(src, "virtual"):
+	case strings.Contains(src, "virtual") || strings.Contains(hintLower, "virtual"):
 		return "Virtual"
-	case strings.Contains(src, "tve"):
+	case hasHint("tve"):
 		return "TVE"
-	case strings.Contains(src, "adbtuner") || strings.Contains(rawLower, "adbtuner"):
+	case hasHint("adbtuner"):
 		return "ADBTuner"
-	case strings.Contains(src, "fastchannels") || strings.Contains(rawLower, "fastchannels"):
+	case hasHint("fastchannels") || strings.Contains(hintLower, "pluto") || strings.Contains(hintLower, "samsung"):
 		switch {
-		case hasGenreOrRaw(a, rawLower, "pluto"):
+		case hasGenreOrRaw(a, rawLower, "pluto") || strings.Contains(hintLower, "pluto"):
 			return "Pluto"
-		case hasGenreOrRaw(a, rawLower, "samsung"):
+		case hasGenreOrRaw(a, rawLower, "samsung") || strings.Contains(hintLower, "samsung"):
 			return "Samsung"
-		case hasGenreOrRaw(a, rawLower, "paramount"):
+		case hasGenreOrRaw(a, rawLower, "paramount") || strings.Contains(hintLower, "paramount"):
 			return "Paramount+"
-		case hasGenreOrRaw(a, rawLower, "fox one"):
+		case hasGenreOrRaw(a, rawLower, "fox one") || strings.Contains(hintLower, "fox one"):
 			return "FOX"
-		case hasGenreOrRaw(a, rawLower, "philo"):
+		case hasGenreOrRaw(a, rawLower, "philo") || strings.Contains(hintLower, "philo"):
 			return "Philo"
 		default:
 			return "FAST"

@@ -25,6 +25,7 @@ type Snapshot struct {
 	Status    Status    `json:"status"`
 	DVR       DVRInfo   `json:"dvr"`
 	Lineups   Lineups   `json:"lineups"`
+	Devices   []Device  `json:"devices,omitempty"`
 	Jobs      []Job     `json:"jobs"`
 	Rules     []Rule    `json:"rules"`
 	Files     []DVRFile `json:"files"`
@@ -70,6 +71,14 @@ func (c *Cache) Snapshot() Snapshot {
 	s.Jobs = slices.Clone(s.Jobs)
 	s.Rules = slices.Clone(s.Rules)
 	s.Files = slices.Clone(s.Files)
+	if len(s.Devices) > 0 {
+		devs := make([]Device, len(s.Devices))
+		for i, d := range s.Devices {
+			d.Channels = slices.Clone(d.Channels)
+			devs[i] = d
+		}
+		s.Devices = devs
+	}
 	if s.Lineups != nil {
 		cp := make(Lineups, len(s.Lineups))
 		for k, v := range s.Lineups {
@@ -95,6 +104,7 @@ func (c *Cache) Refresh(ctx context.Context) Snapshot {
 	}
 	dvr, dvrErr := c.client.DVRInfo(ctx)
 	lineups, _ := c.client.Lineups(ctx)
+	devices, _ := c.client.Devices(ctx)
 	jobs, jobsErr := c.client.Jobs(ctx)
 	rules, rulesErr := c.client.Rules(ctx)
 	files, filesErr := c.client.Files(ctx)
@@ -105,6 +115,7 @@ func (c *Cache) Refresh(ctx context.Context) Snapshot {
 		Status:    status,
 		DVR:       dvr,
 		Lineups:   lineups,
+		Devices:   devices,
 		Jobs:      jobs,
 		Rules:     rules,
 		Files:     files,

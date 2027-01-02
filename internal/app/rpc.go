@@ -187,7 +187,7 @@ func (a *App) rpcDashboard(ctx context.Context, viewer *holyarrs.Viewer) dashboa
 			Duration:     j.Duration,
 			RuleID:       j.RuleID,
 			Category:     match.AiringCategory(j.Airing),
-			SourceBadge:  match.SourceBadge(j.Airing),
+			SourceBadge:  a.filter.SourceBadge(j.Airing),
 			Skipped:      j.Skipped,
 			Failed:       j.Failed,
 			Dead:         j.Dead,
@@ -289,7 +289,7 @@ func (a *App) rpcSearch(ctx context.Context, encQuery string) searchResponse {
 			ma: match.MatchedAiring{
 				Ref:           channels.AiringRef(ar),
 				Source:        ar.Source,
-				SourceBadge:   match.SourceBadge(ar),
+				SourceBadge:   a.filter.SourceBadge(ar),
 				Channel:       ar.Channel,
 				Time:          ar.Time,
 				Duration:      ar.Duration,

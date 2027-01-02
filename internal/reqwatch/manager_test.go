@@ -242,3 +242,42 @@ func TestAutoRecordFallbackDelayAndDismiss(t *testing.T) {
 		t.Fatalf("expected AiringSoonCount=0 after dismiss, got %d", m.AiringSoonCount())
 	}
 }
+
+func TestAutoRecordSkipsMidAiringAndDeviceMappedFAST(t *testing.T) {
+	now := time.Date(2027, 1, 2, 15, 15, 0, 0, time.UTC)
+	fe := newFakeEnv(t)
+	fe.asks["approved"] = []holyarrs.Ask{
+		{ID: 11, Kind: "movie", Name: "Heat", Year: intPtr(1995), State: "approved", TitleID: int64Ptr(10), AskedAt: now.Add(-time.Hour), DecidedAt: timePtr(now.Add(-time.Hour))},
+	}
+	fe.airings = []channels.Airing{
+		// In-progress OTA airing must not be auto-scheduled.
+		{Title: "Heat", ReleaseYear: 1995, Categories: []string{"Movie"}, Channel: "5.1", Source: "tms", Time: now.Add(-10 * time.Minute).Unix(), Duration: 7200, Tags: []string{"HD"}},
+		// Future TMS airing mapped to Pluto TV must be flagged FAST and skipped by auto-record.
+		{Title: "Heat", ReleaseYear: 1995, Categories: []string{"Movie"}, Channel: "200202", Source: "tms", Time: now.Add(time.Hour).Unix(), Duration: 7200, Tags: []string{"HD"}},
+		// Future OTA airing should be auto-scheduled.
+		{Title: "Heat", ReleaseYear: 1995, Categories: []string{"Movie"}, Channel: "5.1", Source: "tms", Time: now.Add(3 * time.Hour).Unix(), Duration: 7200, Tags: []string{"HD"}},
+	}
+
+	m := fe.newManager(t, config.AutoRecordReqOnApprove, 30, 5, 10)
+	m.filter.SetDevices([]channels.Device{
+		{DeviceID: "10C06D6C", FriendlyName: "HDFX-4K", Channels: []channels.DeviceChannel{{GuideNumber: "5.1"}}},
+		{DeviceID: "M3U-FastChannels Pluto TV US", FriendlyName: "FastChannels Pluto TV US", Channels: []channels.DeviceChannel{{GuideNumber: "200202"}}},
+	})
+	m.SetNow(func() time.Time { return now })
+
+	snap := m.Sync(context.Background())
+	if len(fe.createdJobs) != 1 || snap.AutoScheduled != 1 {
+		t.Fatalf("expected 1 auto-scheduled job, got created=%d auto=%d", len(fe.createdJobs), snap.AutoScheduled)
+	}
+	if fe.createdJobs[0].Time != now.Add(3*time.Hour).Unix() {
+		t.Fatalf("scheduled wrong airing time: got %d, want %d", fe.createdJobs[0].Time, now.Add(3*time.Hour).Unix())
+	}
+	if len(snap.Requests) != 1 {
+		t.Fatalf("expected 1 request match, got %d", len(snap.Requests))
+	}
+	for _, a := range snap.Requests[0].Airings {
+		if a.Channel == "200202" && (!a.IsFAST || a.SourceBadge != "Pluto") {
+			t.Fatalf("expected channel 200202 to be tagged Pluto/FAST, got %+v", a)
+		}
+	}
+}

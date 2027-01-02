@@ -259,3 +259,114 @@ func TestDismissGroupScopedByTier(t *testing.T) {
 		t.Fatal("DismissGroup touched unrelated tier or title")
 	}
 }
+
+func TestScanSkipsMidAiringAndTagsTMSDeviceFAST(t *testing.T) {
+	now := time.Date(2027, 1, 2, 15, 15, 0, 0, time.UTC)
+	var scheduled []channels.NewJobRequest
+
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case r.Method == http.MethodGet && r.URL.Path == "/devices":
+			_ = json.NewEncoder(w).Encode([]channels.Device{
+				{
+					DeviceID:     "M3U-FastChannels Pluto TV US",
+					FriendlyName: "FastChannels Pluto TV US",
+					Channels:     []channels.DeviceChannel{{GuideNumber: "200202"}},
+				},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/devices/M3U-FastChannels Pluto TV US/guide":
+			_ = json.NewEncoder(w).Encode([]channels.GuideChannelEntry{
+				{
+					Airings: []channels.Airing{
+						{
+							Source:        "tms",
+							Channel:       "200202",
+							Title:         "Law & Order: Special Victims Unit",
+							EpisodeTitle:  "In Progress Ep",
+							SeasonNumber:  1,
+							EpisodeNumber: 1,
+							Time:          now.Unix() - 600,
+							Duration:      3600,
+						},
+						{
+							Source:        "tms",
+							Channel:       "200202",
+							Title:         "Law & Order: Special Victims Unit",
+							EpisodeTitle:  "Upcoming Ep",
+							SeasonNumber:  1,
+							EpisodeNumber: 2,
+							Time:          now.Unix() + 1800,
+							Duration:      3600,
+						},
+					},
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/dvr/jobs/new":
+			var req channels.NewJobRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			scheduled = append(scheduled, req)
+			_ = json.NewEncoder(w).Encode(channels.Job{ID: "j-upcoming", Name: req.Name, Time: req.Time, Duration: req.Duration, Airing: req.Airing})
+		default:
+			_ = json.NewEncoder(w).Encode([]any{})
+		}
+	}))
+	defer dvrSrv.Close()
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/titles":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"titles": []holyarrs.BriefTitle{
+					{ID: 50, Kind: "show", Name: "Law & Order: Special Victims Unit"},
+				},
+			})
+		case "/api/v1/titles/50/episodes":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"episodes": []holyarrs.EpisodeView{
+					{ID: 501, Season: 1, Episode: 1, Slots: []holyarrs.EpisodeSlot{{ID: 1, State: "wanted", FileMissing: true}}},
+					{ID: 502, Season: 1, Episode: 2, Slots: []holyarrs.EpisodeSlot{{ID: 2, State: "wanted", FileMissing: true}}},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer haSrv.Close()
+
+	cfg := config.Config{
+		ChannelsURL:          dvrSrv.URL,
+		HolyArrsTarget:       haSrv.URL,
+		HolyArrsToken:        "tok",
+		ScanWindowHours:      48,
+		AutoRecordMode:       config.AutoRecordMissing,
+		AutoRecordMaxPerScan: 5,
+		AutoRecordMaxPending: 10,
+	}
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
+	cache.Refresh(context.Background())
+	ha := holyarrs.NewClient(haSrv.URL, "tok")
+	filter := match.NewSourceFilter(nil)
+
+	m := NewManager(cfg, dvr, cache, ha, filter, nil)
+	m.SetNow(func() time.Time { return now })
+
+	res := m.Scan(context.Background())
+	if res.Error != "" {
+		t.Fatalf("unexpected scan error: %s", res.Error)
+	}
+	if len(res.Opportunities) != 1 {
+		t.Fatalf("expected only future airing opportunity, got %d: %+v", len(res.Opportunities), res.Opportunities)
+	}
+	opp := res.Opportunities[0]
+	if opp.Episode != 2 || opp.SourceBadge != "Pluto" || !opp.IsFAST {
+		t.Fatalf("unexpected opportunity: %+v", opp)
+	}
+	if res.AutoScheduled != 1 || len(scheduled) != 1 || scheduled[0].Airing.EpisodeNumber != 2 {
+		t.Fatalf("expected only upcoming episode auto-scheduled, got auto=%d scheduled=%+v", res.AutoScheduled, scheduled)
+	}
+}
