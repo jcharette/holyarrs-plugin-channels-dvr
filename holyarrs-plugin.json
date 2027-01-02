@@ -1,7 +1,7 @@
 {
   "id": "channels-dvr",
   "name": "Channels DVR",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "jcharette",
   "developers": [
     "jcharette"
@@ -21,7 +21,7 @@
     "Optionally grant the read-only dvr folder and enable auto-import to copy finished recordings after Comskip.",
     "Optionally add a channels-dvr Indexer and Downloader to expose upcoming airings to Quality Rules."
   ],
-  "whats_new": "Release 1.0.1: require HolyArrs 1.4.26 for page viewer authorization, drop redundant requests.users.read scope (already covered by requests.read), and normalize number/toggle setting defaults to native JSON values.",
+  "whats_new": "Release 1.0.2: cache checked recordings with per-pass title deduplication and skip background lookups when auto-import is off to stay well under HolyArrs call limits; make all plugin page reads owner-only.",
   "min_app_version": "1.4.26",
   "download_types": [
     "channels-dvr"

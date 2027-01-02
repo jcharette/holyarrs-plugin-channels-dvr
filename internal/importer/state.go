@@ -19,7 +19,7 @@ const (
 	StatusFailed          = "failed"
 
 	stateFileName   = "imports.json"
-	maxStateEntries = 1024
+	maxStateEntries = 8192
 )
 
 // Record tracks the import lifecycle of a single Channels DVR recorded file.
@@ -34,6 +34,8 @@ type Record struct {
 	SlotID           int64     `json:"slot_id,omitempty"`
 	Target           string    `json:"target,omitempty"`
 	Error            string    `json:"error,omitempty"`
+	Fingerprint      string    `json:"fingerprint,omitempty"`
+	CheckedAt        time.Time `json:"checked_at,omitempty"`
 	FirstCompletedAt time.Time `json:"first_completed_at,omitempty"`
 	ImportedAt       time.Time `json:"imported_at,omitempty"`
 	CleanedUpAt      time.Time `json:"cleaned_up_at,omitempty"`
@@ -43,6 +45,7 @@ type Record struct {
 type stateStore struct {
 	mu      sync.RWMutex
 	path    string
+	dirty   bool
 	records map[string]Record
 }
 
@@ -70,7 +73,30 @@ func (s *stateStore) get(fileID string) (Record, bool) {
 func (s *stateStore) put(r Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.records) >= maxStateEntries {
+	s.putLocked(r)
+	s.dirty = false
+	s.saveLocked()
+}
+
+func (s *stateStore) putDeferred(r Record) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.putLocked(r)
+	s.dirty = true
+}
+
+func (s *stateStore) flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.dirty {
+		return
+	}
+	s.dirty = false
+	s.saveLocked()
+}
+
+func (s *stateStore) putLocked(r Record) {
+	if _, exists := s.records[r.FileID]; !exists && len(s.records) >= maxStateEntries {
 		var oldestID string
 		var oldestTime time.Time
 		for k, v := range s.records {
@@ -84,7 +110,6 @@ func (s *stateStore) put(r Record) {
 		}
 	}
 	s.records[r.FileID] = r
-	s.saveLocked()
 }
 
 func (s *stateStore) saveLocked() {

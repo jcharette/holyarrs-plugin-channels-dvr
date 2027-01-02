@@ -23,6 +23,9 @@ const (
 // ErrNoJob is returned when a hook long-poll answers 204.
 var ErrNoJob = errors.New("no hook job")
 
+// ErrRateLimited is returned when HolyArrs responds with HTTP 429 Too Many Requests.
+var ErrRateLimited = errors.New("holyarrs rate limited")
+
 // Viewer is the HolyArrs-verified identity attached to page file requests.
 type Viewer struct {
 	ID    int64 `json:"id"`
@@ -276,6 +279,9 @@ func (c *Client) doJSONLimit(ctx context.Context, client *http.Client, method, p
 	data, err := readLimited(resp.Body, limit)
 	if err != nil {
 		return err
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return fmt.Errorf("%w: %s %s (HTTP 429)", ErrRateLimited, method, path)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("holyarrs %s %s: HTTP %d", method, path, resp.StatusCode)

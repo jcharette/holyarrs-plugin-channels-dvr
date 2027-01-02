@@ -100,6 +100,14 @@ func (a *App) handleRPC(ctx context.Context, path string, viewer *holyarrs.Viewe
 		return holyarrs.FeedAnswer{Status: 400}, true
 	}
 
+	if viewer == nil || !viewer.Owner {
+		return jsonpAnswer(cb, map[string]any{
+			"ok":       false,
+			"is_owner": false,
+			"error":    "owner permission required",
+		}), true
+	}
+
 	var payload any
 	switch parts[0] {
 	case "dashboard":
@@ -111,7 +119,7 @@ func (a *App) handleRPC(ctx context.Context, path string, viewer *holyarrs.Viewe
 		if len(parts) != 2 {
 			return holyarrs.FeedAnswer{Status: 400}, true
 		}
-		payload = a.rpcRecordings(viewer)
+		payload = a.rpcRecordings(ctx, viewer)
 	case "opportunities":
 		if len(parts) != 2 {
 			return holyarrs.FeedAnswer{Status: 400}, true
@@ -656,7 +664,8 @@ type recordingsResponse struct {
 	Recordings           []importer.RecordingView `json:"recordings"`
 }
 
-func (a *App) rpcRecordings(viewer *holyarrs.Viewer) recordingsResponse {
+func (a *App) rpcRecordings(ctx context.Context, viewer *holyarrs.Viewer) recordingsResponse {
+	a.importer.SyncForPage(ctx)
 	mode, days, syncWatched, watchOn := a.importer.CleanupMeta()
 	return recordingsResponse{
 		OK:                   true,

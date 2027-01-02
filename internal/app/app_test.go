@@ -311,7 +311,27 @@ func TestRPCOpportunitiesPermissionsAndDismiss(t *testing.T) {
 	ownerNonce := a.nonces.issue(owner.ID)
 	memberNonce := a.nonces.issue(member.ID)
 
-	ans, ok := a.handleRPC(ctx, "rpc/opportunities/cb1.js", member)
+	// Non-owner and nil viewer rejected on ALL read RPCs.
+	for _, path := range []string{
+		"rpc/dashboard/cb1.js",
+		"rpc/recordings/cb1.js",
+		"rpc/opportunities/cb1.js",
+		"rpc/requests/cb1.js",
+		"rpc/libsearch/e30/cb1.js",
+		"rpc/search/e30/cb1.js",
+		"rpc/title/1/movie/cb1.js",
+	} {
+		ans, ok := a.handleRPC(ctx, path, member)
+		if !ok || ans.Status != 200 || !strings.Contains(string(ans.Body), "owner permission required") {
+			t.Fatalf("expected owner rejection for member on %s, got ok=%v status=%d body=%s", path, ok, ans.Status, string(ans.Body))
+		}
+		ans, ok = a.handleRPC(ctx, path, nil)
+		if !ok || ans.Status != 200 || !strings.Contains(string(ans.Body), "owner permission required") {
+			t.Fatalf("expected owner rejection for nil viewer on %s, got ok=%v status=%d body=%s", path, ok, ans.Status, string(ans.Body))
+		}
+	}
+
+	ans, ok := a.handleRPC(ctx, "rpc/opportunities/cb1.js", owner)
 	if !ok || ans.Status != 200 || !strings.Contains(string(ans.Body), `"window_hours":48`) {
 		t.Fatalf("unexpected opportunities response: ok=%v status=%d body=%s", ok, ans.Status, string(ans.Body))
 	}
@@ -355,7 +375,7 @@ func TestRPCRequestsAndHomeWidget(t *testing.T) {
 	ownerNonce := a.nonces.issue(owner.ID)
 	memberNonce := a.nonces.issue(member.ID)
 
-	ans, ok := a.handleRPC(ctx, "rpc/requests/cb1.js", member)
+	ans, ok := a.handleRPC(ctx, "rpc/requests/cb1.js", owner)
 	if !ok || ans.Status != 200 || !strings.Contains(string(ans.Body), `"auto_mode":"off"`) {
 		t.Fatalf("unexpected requests response: ok=%v status=%d body=%s", ok, ans.Status, string(ans.Body))
 	}
@@ -397,10 +417,11 @@ func TestRPCRecordingsCleanupAndPermissions(t *testing.T) {
 		SyncWatchedToDVR:     false,
 	}, nil)
 	ctx := context.Background()
+	owner := &holyarrs.Viewer{ID: 1, Owner: true}
 	member := &holyarrs.Viewer{ID: 2, Owner: false}
 	memberNonce := a.nonces.issue(member.ID)
 
-	ans, ok := a.handleRPC(ctx, "rpc/recordings/cb1.js", member)
+	ans, ok := a.handleRPC(ctx, "rpc/recordings/cb1.js", owner)
 	if !ok || ans.Status != 200 || !strings.Contains(string(ans.Body), `"auto_cleanup_mode":"off"`) || !strings.Contains(string(ans.Body), `"auto_cleanup_after_days":7`) {
 		t.Fatalf("unexpected recordings response: ok=%v status=%d body=%s", ok, ans.Status, string(ans.Body))
 	}

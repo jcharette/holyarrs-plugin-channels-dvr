@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -492,5 +494,174 @@ func TestPostImportWebhookAndRedetect(t *testing.T) {
 	// Re-detect commercial trigger hits the expected endpoint.
 	if err := m.RedetectCommercials(context.Background(), "f-hook"); err != nil || redetectPath != "/dvr/files/f-hook/comskip" {
 		t.Fatalf("RedetectCommercials: path=%q err=%v", redetectPath, err)
+	}
+}
+
+func TestSyncLargeLibraryCachingDeduplicationAndAutoImportOff(t *testing.T) {
+	dvrRoot := t.TempDir()
+	dvrFiles := make([]channels.DVRFile, 0, 700)
+	for showIdx := 1; showIdx <= 20; showIdx++ {
+		title := "Show " + strconv.Itoa(showIdx)
+		for ep := 1; ep <= 35; ep++ {
+			rel := filepath.ToSlash(filepath.Join("TV", "show"+strconv.Itoa(showIdx)+"_ep"+strconv.Itoa(ep)+".mpg"))
+			full := filepath.Join(dvrRoot, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte("mpeg"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			dvrFiles = append(dvrFiles, channels.DVRFile{
+				ID:                     "f-" + strconv.Itoa(showIdx) + "-" + strconv.Itoa(ep),
+				Path:                   rel,
+				Completed:              true,
+				Processed:              true,
+				CommercialDetectSource: "enhancedv2",
+				Airing: channels.Airing{
+					Title:         title,
+					SeasonNumber:  1,
+					EpisodeNumber: ep,
+					Categories:    []string{"Series"},
+				},
+			})
+		}
+	}
+
+	dvrSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status":
+			_ = json.NewEncoder(w).Encode(channels.Status{Booted: true})
+		case "/dvr":
+			_ = json.NewEncoder(w).Encode(channels.DVRInfo{Enabled: true, Status: "running"})
+		case "/dvr/lineups":
+			_ = json.NewEncoder(w).Encode(channels.Lineups{})
+		case "/dvr/jobs":
+			_ = json.NewEncoder(w).Encode([]channels.Job{})
+		case "/dvr/rules":
+			_ = json.NewEncoder(w).Encode([]channels.Rule{})
+		case "/dvr/files":
+			_ = json.NewEncoder(w).Encode(dvrFiles)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer dvrSrv.Close()
+
+	var apiCalls atomic.Int64
+	var searchCalls atomic.Int64
+	var epCalls atomic.Int64
+	var return429 atomic.Bool
+
+	haSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiCalls.Add(1)
+		if return429.Load() {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/watched-by-anyone":
+			_ = json.NewEncoder(w).Encode(holyarrs.AnyoneWatched{Enabled: false})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/search":
+			searchCalls.Add(1)
+			q := r.URL.Query().Get("q")
+			id := int64(100)
+			if len(q) > 5 {
+				if n, err := strconv.Atoi(q[5:]); err == nil {
+					id = int64(n)
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"titles": []map[string]any{{"id": id, "kind": "show", "name": q}}})
+		case r.Method == http.MethodGet && len(r.URL.Path) > len("/api/v1/titles/"):
+			epCalls.Add(1)
+			fid := int64(1)
+			eps := make([]holyarrs.EpisodeView, 0, 35)
+			for ep := 1; ep <= 35; ep++ {
+				eps = append(eps, holyarrs.EpisodeView{
+					Season:  1,
+					Episode: ep,
+					Slots:   []holyarrs.EpisodeSlot{{ID: int64(ep), FileID: &fid}},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"episodes": eps})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer haSrv.Close()
+
+	baseNow := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	dvr := channels.NewClient(dvrSrv.URL)
+	cache := channels.NewCache(dvr)
+	cache.Refresh(context.Background())
+
+	// 1. Auto-import OFF: background Sync() makes 0 HolyArrs calls.
+	cfgOff := config.Config{
+		HolyArrsTarget:    haSrv.URL,
+		HolyArrsToken:     "tok",
+		DVRFolder:         dvrRoot,
+		ChannelsURL:       dvrSrv.URL,
+		AutoImportEnabled: false,
+		WaitForComskip:    true,
+		ComskipTimeoutMin: 30,
+	}
+	mOff := NewManager(cfgOff, dvr, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	mOff.SetNow(func() time.Time { return baseNow })
+	mOff.Sync(context.Background())
+	mOff.Sync(context.Background())
+	if got := apiCalls.Load(); got != 0 {
+		t.Fatalf("AutoImportEnabled=false Sync() made %d HolyArrs calls, want 0", got)
+	}
+
+	// SyncForPage() checks all 700 episodes (20 shows * 35 eps) using only 20 searches + 20 episode calls + 1 watched call.
+	mOff.SyncForPage(context.Background())
+	if s, e := searchCalls.Load(), epCalls.Load(); s != 20 || e != 20 {
+		t.Fatalf("SyncForPage() calls: searches=%d epCalls=%d, want 20/20", s, e)
+	}
+	if total := apiCalls.Load(); total > maxLookupsPerPass+5 {
+		t.Fatalf("SyncForPage() total API calls = %d, exceeded cap", total)
+	}
+
+	// Repeat SyncForPage() after debounce makes 0 repeat search/episode calls.
+	apiCalls.Store(0)
+	searchCalls.Store(0)
+	epCalls.Store(0)
+	mOff.SetNow(func() time.Time { return baseNow.Add(2 * time.Minute) })
+	mOff.SyncForPage(context.Background())
+	if searchCalls.Load() != 0 || epCalls.Load() != 0 {
+		t.Fatalf("repeat SyncForPage() made %d searches / %d epCalls, want 0/0", searchCalls.Load(), epCalls.Load())
+	}
+
+	// 2. Advance past 24h recheck interval: rechecks cleanly.
+	mOff.SetNow(func() time.Time { return baseNow.Add(25 * time.Hour) })
+	mOff.SyncForPage(context.Background())
+	if s, e := searchCalls.Load(), epCalls.Load(); s != 20 || e != 20 {
+		t.Fatalf("25h recheck calls: searches=%d epCalls=%d, want 20/20", s, e)
+	}
+
+	// 3. Auto-import ON: 429 aborts cleanly without marking untouched recordings failed/needs_match.
+	cfgOn := cfgOff
+	cfgOn.AutoImportEnabled = true
+	mOn := NewManager(cfgOn, dvr, cache, holyarrs.NewClient(haSrv.URL, "tok"), nil)
+	mOn.SetNow(func() time.Time { return baseNow })
+	return429.Store(true)
+	mOn.Sync(context.Background())
+	if rec, ok := mOn.state.get("f-1-1"); ok && (rec.Status == StatusNeedsMatch || rec.Status == StatusFailed) {
+		t.Fatalf("HTTP 429 should abort pass without marking recording %q, got %q", rec.FileID, rec.Status)
+	}
+
+	// Clear 429: Sync() checks all 700 recordings in 40 cached API calls, then 0 on subsequent Sync().
+	return429.Store(false)
+	searchCalls.Store(0)
+	epCalls.Store(0)
+	mOn.Sync(context.Background())
+	if s, e := searchCalls.Load(), epCalls.Load(); s != 20 || e != 20 {
+		t.Fatalf("AutoImportEnabled=true first Sync(): searches=%d epCalls=%d, want 20/20", s, e)
+	}
+	searchCalls.Store(0)
+	epCalls.Store(0)
+	mOn.SetNow(func() time.Time { return baseNow.Add(time.Minute) })
+	mOn.Sync(context.Background())
+	if s, e := searchCalls.Load(), epCalls.Load(); s != 0 || e != 0 {
+		t.Fatalf("AutoImportEnabled=true second Sync() 1m later: searches=%d epCalls=%d, want 0/0", s, e)
 	}
 }

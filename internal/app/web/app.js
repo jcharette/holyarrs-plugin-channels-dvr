@@ -198,6 +198,15 @@
     let lastOppData = null;
     let lastReqData = null;
     const expandedGroups = new Set();
+
+    if (!boot.isOwner) {
+      if (statusLine) statusLine.textContent = 'Channels DVR is only available to the server owner.';
+      if (statsRow) statsRow.replaceChildren();
+      const tabsEl = document.querySelector('.tabs');
+      if (tabsEl) tabsEl.classList.add('hidden');
+      document.querySelectorAll('.panel').forEach(function (p) { p.classList.add('hidden'); });
+      return;
+    }
     const reqExpanded = new Set();
     let fastTierOpen = false;
     let reqFastOpen = false;
@@ -1410,6 +1419,12 @@
     const titleId = params.get('title_id') || '';
     const kind = params.get('kind') || 'movie';
     let selectedSeries = '';
+
+    if (!boot.isOwner) {
+      sub.textContent = 'Owner access required';
+      root.appendChild(el('div', 'empty', 'Only the server owner can view or schedule Channels DVR recordings.'));
+      return;
+    }
 
     if (!titleId) {
       sub.textContent = 'No title selected.';

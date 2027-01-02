@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,13 @@ import (
 	"holyarrs-plugin-channels-dvr/internal/config"
 	"holyarrs-plugin-channels-dvr/internal/holyarrs"
 	"holyarrs-plugin-channels-dvr/internal/match"
+)
+
+const (
+	recheckExistingInterval = 24 * time.Hour
+	recheckRetryInterval    = 6 * time.Hour
+	pageSyncDebounce        = 30 * time.Second
+	maxLookupsPerPass       = 60
 )
 
 // RecordingView combines a Channels DVR file with its current import status.
@@ -65,6 +73,7 @@ type Manager struct {
 	now   func() time.Time
 
 	syncMu         sync.Mutex
+	lastPageSync   time.Time
 	upgradeCheck   func(jobID string) bool
 	watchMu        sync.RWMutex
 	watchEnabled   bool
@@ -120,6 +129,7 @@ func (m *Manager) ComskipReady(f channels.DVRFile, activity map[string]string, f
 }
 
 // Sync inspects finished Channels DVR recordings and auto-imports missing Movie/TV slots.
+// When AutoImportEnabled is false, it skips HolyArrs library lookups so background polling stays quiet.
 func (m *Manager) Sync(ctx context.Context) {
 	if !m.syncMu.TryLock() {
 		return
@@ -128,6 +138,110 @@ func (m *Manager) Sync(ctx context.Context) {
 
 	snap := m.cache.Snapshot()
 	now := m.now()
+
+	m.syncFiles(ctx, snap, now, m.cfg.AutoImportEnabled, m.cfg.AutoImportEnabled)
+	if m.cfg.SyncWatchedToDVR || (m.cfg.AutoCleanupMode != "" && m.cfg.AutoCleanupMode != config.AutoCleanupOff) {
+		m.syncWatchedAndCleanup(ctx, snap, now)
+	}
+}
+
+// SyncForPage refreshes match badges on demand when the owner views the Recordings tab.
+// It is debounced and capped so large DVR libraries never exhaust HolyArrs' API rate limit.
+func (m *Manager) SyncForPage(ctx context.Context) {
+	if !m.syncMu.TryLock() {
+		return
+	}
+	defer m.syncMu.Unlock()
+
+	now := m.now()
+	if !m.lastPageSync.IsZero() && now.Sub(m.lastPageSync) < pageSyncDebounce {
+		return
+	}
+	m.lastPageSync = now
+
+	pCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+
+	m.refreshWatched(pCtx, now)
+	m.syncFiles(pCtx, m.cache.Snapshot(), now, true, false)
+}
+
+type cachedSearch struct {
+	titles []holyarrs.TitleSummary
+	err    error
+}
+
+type cachedCopies struct {
+	copies holyarrs.TitleCopies
+	err    error
+}
+
+type cachedEpisodes struct {
+	eps []holyarrs.EpisodeView
+	err error
+}
+
+type passCache struct {
+	searches     map[string]cachedSearch
+	movieCopies  map[int64]cachedCopies
+	showEpisodes map[int64]cachedEpisodes
+	apiCalls     int
+}
+
+func newPassCache() *passCache {
+	return &passCache{
+		searches:     make(map[string]cachedSearch),
+		movieCopies:  make(map[int64]cachedCopies),
+		showEpisodes: make(map[int64]cachedEpisodes),
+	}
+}
+
+func recordingFingerprint(f channels.DVRFile) string {
+	hasCom := "0"
+	if len(f.Commercials) > 0 {
+		hasCom = "1"
+	}
+	return strings.Join([]string{
+		f.Path,
+		f.Airing.Title,
+		strconv.Itoa(f.Airing.SeasonNumber),
+		strconv.Itoa(f.Airing.EpisodeNumber),
+		strings.TrimSpace(f.CommercialDetectSource),
+		hasCom,
+		f.JobID,
+	}, "|")
+}
+
+func shouldSkipChecked(rec Record, exists bool, fp string, now time.Time, allowAutoImport bool) bool {
+	if !exists {
+		return false
+	}
+	if isTerminalStatus(rec.Status) {
+		return true
+	}
+	if rec.Fingerprint != fp {
+		return false
+	}
+	if allowAutoImport && rec.Status == StatusReady {
+		return false
+	}
+	if rec.CheckedAt.IsZero() {
+		return false
+	}
+	age := now.Sub(rec.CheckedAt)
+	switch rec.Status {
+	case StatusSkippedExisting:
+		return age < recheckExistingInterval
+	case StatusNeedsMatch, StatusFailed, StatusReady:
+		return age < recheckRetryInterval
+	default:
+		return false
+	}
+}
+
+func (m *Manager) syncFiles(ctx context.Context, snap channels.Snapshot, now time.Time, allowLookup, allowAutoImport bool) {
+	defer m.state.flush()
+	pc := newPassCache()
 
 	for _, f := range snap.Files {
 		if ctx.Err() != nil {
@@ -140,6 +254,7 @@ func (m *Manager) Sync(ctx context.Context) {
 		if exists && isTerminalStatus(rec.Status) {
 			continue
 		}
+		fp := recordingFingerprint(f)
 		rec.FileID = f.ID
 		rec.UpdatedAt = now
 		if rec.FirstCompletedAt.IsZero() {
@@ -149,21 +264,36 @@ func (m *Manager) Sync(ctx context.Context) {
 		cat := match.AiringCategory(f.Airing)
 		if cat == "sports" {
 			rec.Status = StatusSkippedSports
-			m.state.put(rec)
+			rec.Fingerprint = fp
+			m.state.putDeferred(rec)
 			continue
 		}
 
 		if !m.ComskipReady(f, snap.DVR.Activity, rec.FirstCompletedAt, now) {
-			rec.Status = StatusWaitingComskip
-			rec.Error = ""
-			m.state.put(rec)
+			if rec.Status != StatusWaitingComskip || rec.Error != "" || rec.Fingerprint != fp {
+				rec.Status = StatusWaitingComskip
+				rec.Error = ""
+				rec.Fingerprint = fp
+				m.state.putDeferred(rec)
+			}
 			continue
 		}
 
 		if m.cfg.DVRFolder == "" {
-			rec.Status = StatusReady
-			rec.Error = "Grant the dvr folder in Plugins settings to enable importing"
-			m.state.put(rec)
+			if rec.Status != StatusReady || rec.Fingerprint != fp {
+				rec.Status = StatusReady
+				rec.Error = "Grant the dvr folder in Plugins settings to enable importing"
+				rec.Fingerprint = fp
+				m.state.putDeferred(rec)
+			}
+			continue
+		}
+
+		if !allowLookup {
+			continue
+		}
+
+		if shouldSkipChecked(rec, exists, fp, now, allowAutoImport) {
 			continue
 		}
 
@@ -171,15 +301,27 @@ func (m *Manager) Sync(ctx context.Context) {
 		if err != nil {
 			rec.Status = StatusFailed
 			rec.Error = err.Error()
-			m.state.put(rec)
+			rec.Fingerprint = fp
+			rec.CheckedAt = now
+			m.state.putDeferred(rec)
 			continue
 		}
 
-		matched, slotID, hasFile, matchErr := m.findLibraryMatch(ctx, f, cat)
+		if pc.apiCalls >= maxLookupsPerPass {
+			continue
+		}
+
+		matched, slotID, hasFile, matchErr := m.findLibraryMatch(ctx, f, cat, pc)
 		if matchErr != nil {
+			if errors.Is(matchErr, holyarrs.ErrRateLimited) || ctx.Err() != nil {
+				m.log.Warn("stopping recording match pass early", "err", logSafe(matchErr.Error()))
+				return
+			}
 			rec.Status = StatusNeedsMatch
 			rec.Error = matchErr.Error()
-			m.state.put(rec)
+			rec.Fingerprint = fp
+			rec.CheckedAt = now
+			m.state.putDeferred(rec)
 			continue
 		}
 
@@ -189,51 +331,60 @@ func (m *Manager) Sync(ctx context.Context) {
 		rec.Season = f.Airing.SeasonNumber
 		rec.Episode = f.Airing.EpisodeNumber
 		rec.SlotID = slotID
+		rec.Fingerprint = fp
+		rec.CheckedAt = now
 
 		replace := false
 		if hasFile {
 			if f.JobID != "" && m.upgradeCheck != nil && m.upgradeCheck(f.JobID) {
-				if !m.cfg.AutoImportEnabled {
+				if !allowAutoImport {
 					rec.Status = StatusReady
 					rec.Error = "Upgrade ready to replace existing copy"
-					m.state.put(rec)
+					m.state.putDeferred(rec)
 					continue
 				}
 				if match.IsFASTSource(f.Airing) {
 					rec.Status = StatusSkippedExisting
 					rec.Error = "FAST broadcast refused as upgrade replacement"
-					m.state.put(rec)
+					m.state.putDeferred(rec)
 					continue
 				}
 				okUpgrade, reason := m.verifyUpgradeSafe(ctx, matched, f)
 				if !okUpgrade {
+					if errors.Is(ctx.Err(), context.Canceled) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+						return
+					}
 					rec.Status = StatusSkippedExisting
 					rec.Error = reason
-					m.state.put(rec)
+					m.state.putDeferred(rec)
 					continue
 				}
 				replace = true
 			} else {
 				rec.Status = StatusSkippedExisting
 				rec.Error = ""
-				m.state.put(rec)
+				m.state.putDeferred(rec)
 				continue
 			}
 		}
 
-		if !m.cfg.AutoImportEnabled {
+		if !allowAutoImport {
 			rec.Status = StatusReady
 			rec.Error = ""
-			m.state.put(rec)
+			m.state.putDeferred(rec)
 			continue
 		}
 
 		item := buildImportItem(fullPath, matched, slotID, f.Airing.SeasonNumber, f.Airing.EpisodeNumber, replace)
 		res, err := m.ha.ManualImport(ctx, []holyarrs.ManualImportItem{item})
 		if err != nil {
+			if errors.Is(err, holyarrs.ErrRateLimited) || ctx.Err() != nil {
+				m.log.Warn("stopping recording import pass early", "err", logSafe(err.Error()))
+				return
+			}
 			rec.Status = StatusFailed
 			rec.Error = err.Error()
-			m.state.put(rec)
+			m.state.putDeferred(rec)
 			continue
 		}
 		if len(res.Results) > 0 && res.Results[0].Outcome == "placed" {
@@ -251,10 +402,8 @@ func (m *Manager) Sync(ctx context.Context) {
 				rec.Error = "manual-import did not place the file"
 			}
 		}
-		m.state.put(rec)
+		m.state.putDeferred(rec)
 	}
-
-	m.syncWatchedAndCleanup(ctx, snap, now)
 }
 
 // ManualTrigger runs an owner-initiated hardlink/copy import for fileID.
@@ -308,7 +457,7 @@ func (m *Manager) ManualTrigger(ctx context.Context, fileID string, titleID int6
 		}
 	} else {
 		cat := match.AiringCategory(target.Airing)
-		matched, slotID, _, err = m.findLibraryMatch(ctx, *target, cat)
+		matched, slotID, _, err = m.findLibraryMatch(ctx, *target, cat, nil)
 		if err != nil {
 			return Record{}, err
 		}
@@ -543,7 +692,7 @@ func (m *Manager) syncWatchedAndCleanup(ctx context.Context, snap channels.Snaps
 		}
 
 		// Guarded auto-cleanup: only verified-imported, non-favorited recordings past retention.
-		if m.cfg.AutoCleanupMode == config.AutoCleanupOff || cleanups >= maxCleanupsPerSync {
+		if m.cfg.AutoCleanupMode == "" || m.cfg.AutoCleanupMode == config.AutoCleanupOff || cleanups >= maxCleanupsPerSync {
 			continue
 		}
 		if f.Favorited || rec.Status != StatusImported || !rec.CleanedUpAt.IsZero() {
@@ -708,7 +857,7 @@ func (m *Manager) List() []RecordingView {
 	return out
 }
 
-func (m *Manager) findLibraryMatch(ctx context.Context, f channels.DVRFile, cat string) (holyarrs.TitleSummary, int64, bool, error) {
+func (m *Manager) findLibraryMatch(ctx context.Context, f channels.DVRFile, cat string, pc *passCache) (holyarrs.TitleSummary, int64, bool, error) {
 	if cat != "movie" && cat != "show" {
 		return holyarrs.TitleSummary{}, 0, false, errors.New("unsupported recording category")
 	}
@@ -716,7 +865,22 @@ func (m *Manager) findLibraryMatch(ctx context.Context, f channels.DVRFile, cat 
 	if cleanName == "" {
 		return holyarrs.TitleSummary{}, 0, false, errors.New("recording has no title")
 	}
-	candidates, err := m.ha.SearchLibrary(ctx, f.Airing.Title)
+	var candidates []holyarrs.TitleSummary
+	var err error
+	if pc != nil {
+		key := strings.ToLower(strings.TrimSpace(f.Airing.Title))
+		if c, ok := pc.searches[key]; ok {
+			candidates, err = c.titles, c.err
+		} else {
+			pc.apiCalls++
+			candidates, err = m.ha.SearchLibrary(ctx, f.Airing.Title)
+			if !errors.Is(err, holyarrs.ErrRateLimited) && ctx.Err() == nil {
+				pc.searches[key] = cachedSearch{titles: candidates, err: err}
+			}
+		}
+	} else {
+		candidates, err = m.ha.SearchLibrary(ctx, f.Airing.Title)
+	}
 	if err != nil {
 		return holyarrs.TitleSummary{}, 0, false, err
 	}
@@ -748,7 +912,20 @@ func (m *Manager) findLibraryMatch(ctx context.Context, f channels.DVRFile, cat 
 	}
 	picked := matches[0]
 	if cat == "movie" {
-		copies, err := m.ha.GetTitleCopies(ctx, picked.ID)
+		var copies holyarrs.TitleCopies
+		if pc != nil {
+			if c, ok := pc.movieCopies[picked.ID]; ok {
+				copies, err = c.copies, c.err
+			} else {
+				pc.apiCalls++
+				copies, err = m.ha.GetTitleCopies(ctx, picked.ID)
+				if !errors.Is(err, holyarrs.ErrRateLimited) && ctx.Err() == nil {
+					pc.movieCopies[picked.ID] = cachedCopies{copies: copies, err: err}
+				}
+			}
+		} else {
+			copies, err = m.ha.GetTitleCopies(ctx, picked.ID)
+		}
 		if err != nil {
 			return holyarrs.TitleSummary{}, 0, false, err
 		}
@@ -775,7 +952,10 @@ func (m *Manager) findLibraryMatch(ctx context.Context, f channels.DVRFile, cat 
 	if f.Airing.SeasonNumber <= 0 || f.Airing.EpisodeNumber <= 0 {
 		return holyarrs.TitleSummary{}, 0, false, errors.New("missing season/episode number")
 	}
-	slotID, hasFile := m.episodeSlot(ctx, picked.ID, f.Airing.SeasonNumber, f.Airing.EpisodeNumber)
+	slotID, hasFile, epErr := m.episodeSlotCached(ctx, picked.ID, f.Airing.SeasonNumber, f.Airing.EpisodeNumber, pc)
+	if epErr != nil {
+		return holyarrs.TitleSummary{}, 0, false, epErr
+	}
 	if slotID == 0 {
 		return holyarrs.TitleSummary{}, 0, false, errors.New("episode not found in Library")
 	}
@@ -848,22 +1028,41 @@ func (m *Manager) movieMainSlot(ctx context.Context, titleID int64) int64 {
 	return 0
 }
 
-func (m *Manager) episodeSlot(ctx context.Context, titleID int64, season, episode int) (int64, bool) {
-	eps, err := m.ha.GetTitleEpisodes(ctx, titleID)
+func (m *Manager) episodeSlotCached(ctx context.Context, titleID int64, season, episode int, pc *passCache) (int64, bool, error) {
+	var eps []holyarrs.EpisodeView
+	var err error
+	if pc != nil {
+		if c, ok := pc.showEpisodes[titleID]; ok {
+			eps, err = c.eps, c.err
+		} else {
+			pc.apiCalls++
+			eps, err = m.ha.GetTitleEpisodes(ctx, titleID)
+			if !errors.Is(err, holyarrs.ErrRateLimited) && ctx.Err() == nil {
+				pc.showEpisodes[titleID] = cachedEpisodes{eps: eps, err: err}
+			}
+		}
+	} else {
+		eps, err = m.ha.GetTitleEpisodes(ctx, titleID)
+	}
 	if err != nil {
-		return 0, false
+		return 0, false, err
 	}
 	for _, ep := range eps {
 		if ep.Season == season && ep.Episode == episode {
 			if len(ep.Slots) == 0 {
-				return 0, false
+				return 0, false, nil
 			}
 			sl := ep.Slots[0]
 			hasFile := sl.FileID != nil && !sl.FileMissing
-			return sl.ID, hasFile
+			return sl.ID, hasFile, nil
 		}
 	}
-	return 0, false
+	return 0, false, nil
+}
+
+func (m *Manager) episodeSlot(ctx context.Context, titleID int64, season, episode int) (int64, bool) {
+	id, hasFile, _ := m.episodeSlotCached(ctx, titleID, season, episode, nil)
+	return id, hasFile
 }
 
 func buildImportItem(fullPath string, title holyarrs.TitleSummary, slotID int64, season, episode int, replace bool) holyarrs.ManualImportItem {

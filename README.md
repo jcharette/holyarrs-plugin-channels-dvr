@@ -45,12 +45,12 @@ Connects [HolyArrs](https://github.com/HolyArrs/holyarrs) to a Channels DVR serv
 
 #### Option A (Recommended): Download a prebuilt release
 
-Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.1) and verify its checksum:
+Download the archive for your server's architecture (`linux-amd64`, `linux-arm64`, or `linux-arm-v7`) from [GitHub Releases](https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/tag/1.0.2) and verify its checksum:
 
 ```bash
 # Pick your platform: linux-amd64, linux-arm64, or linux-arm-v7
 PLATFORM="linux-amd64"
-VERSION="1.0.1"
+VERSION="1.0.2"
 CONFIG_DIR="/path/to/holyarrs/config"   # inside Docker this is /config
 
 curl -fsSLO "https://github.com/jcharette/holyarrs-plugin-channels-dvr/releases/download/${VERSION}/channels-dvr-${VERSION}-${PLATFORM}.tar.gz"
@@ -103,7 +103,7 @@ chmod +x "${CONFIG_DIR}/plugins/_dev/channels-dvr/plugin"
 #### Auto-import finished recordings (post-Comskip)
 
 1. Mount your Channels DVR recordings folder read-only into HolyArrs (e.g. `/data/dvr`).
-2. Add that same path under HolyArrs **Settings → Folders** (Import Folders).
+2. Add that same path under HolyArrs **Settings › Libraries** (Import Folders).
 3. On the **Channels DVR** plugin page, assign the optional read-only **`dvr`** folder to `/data/dvr`.
 4. Enable **Auto-import finished recordings** in plugin settings and click **Save**.
 
@@ -134,7 +134,7 @@ Imports always use HolyArrs' non-destructive copy/hardlink flow (`mode: "copy"`)
 ## Permissions & Security
 
 - Runs inside HolyArrs' locked-down sandbox with zero external runtime dependencies.
-- All mutating DVR and import actions require `viewer.owner == true` plus a per-page random CSRF nonce.
+- All plugin page reads and mutating DVR/import actions require `viewer.owner == true` (plus a per-page random CSRF nonce for mutations), so non-owners cannot see requester names, recording file paths, or guide searches even if the page is opened to everyone.
 - **Approve & Record** executes through HolyArrs' signed-in iframe bridge so approvals preserve the acting user's real identity and permissions.
 - **Requested scopes:** `library.read`, `pages.add`, `pages.title-section`, `pages.home-widget`, `requests.read`, `requests.approve.change`, `files.import.change`, `sources.releases`, `sources.downloader`.
 - **Subscribed events:** `request.made`, `request.approved`, `request.declined`, `request.available`.
